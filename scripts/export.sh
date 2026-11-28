@@ -152,7 +152,7 @@ for input_file in "$INPUT_DIR"/short_*.mp4; do
         size_mb=0; duration=0
         if [ -f "$output_file" ] && [ "$status" != "failed" ]; then
             size_mb="$(awk -v b="$(shorts_file_size "$output_file")" 'BEGIN {printf "%.1f", b / 1048576}')"
-            duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$output_file" 2>/dev/null | awk '{printf "%.1f", $1}')"
+            duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$output_file" 2>/dev/null | awk '{printf "%.1f", $1}')"
         fi
         RESULTS="$(jq -c --arg file "$output_file" --arg platform "$plat" --arg status "$status" \
             --arg encoder "$encoder" --argjson size "${size_mb:-0}" --argjson dur "${duration:-0}" \

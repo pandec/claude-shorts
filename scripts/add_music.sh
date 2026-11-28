@@ -15,6 +15,8 @@
 # step can be repeated with other settings. Run it after rendering and before
 # export.sh (which then normalises the loudness of the final mix).
 set -uo pipefail
+# Decimal points, not commas, in awk output: a comma splits the filter graph.
+export LC_ALL=C
 
 INPUT_DIR=""; MUSIC=""; VOLUME="-20"; DUCK="8"; START="0"; ONLY=""; REMOVE="false"
 while [[ $# -gt 0 ]]; do
@@ -50,7 +52,7 @@ fi
 if [ -z "$MUSIC" ] || [ ! -f "$MUSIC" ]; then
     jq -n --arg m "$MUSIC" '{error:("Music file not found: " + $m)}'; exit 1
 fi
-if ! ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$MUSIC" 2>/dev/null | grep -q audio; then
+if ! ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of default=nw=1:nk=1 "$MUSIC" 2>/dev/null | grep -q audio; then
     jq -n --arg m "$MUSIC" '{error:("No audio stream in music file: " + $m)}'; exit 1
 fi
 
@@ -71,7 +73,7 @@ for current in "$INPUT_DIR"/short_*.mp4; do
     # Our own output carries a metadata tag; anything without it is a fresh
     # render and becomes the new original.
     original="$ORIG_DIR/$name"
-    tag="$(ffprobe -v error -show_entries format_tags=comment -of csv=p=0 "$current" 2>/dev/null)"
+    tag="$(ffprobe -v error -show_entries format_tags=comment -of default=nw=1:nk=1 "$current" 2>/dev/null)"
     if [ "$tag" != "$MIX_TAG" ]; then
         cp -f "$current" "$original"
     elif [ ! -f "$original" ]; then
@@ -80,7 +82,7 @@ for current in "$INPUT_DIR"/short_*.mp4; do
         continue
     fi
 
-    duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$original" 2>/dev/null)"
+    duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$original" 2>/dev/null)"
     fade_start="$(awk -v d="$duration" 'BEGIN { s = d - 1.5; if (s < 0) s = 0; printf "%.3f", s }')"
 
     # Speech (0:a) is split: one copy is the sidechain that ducks the music,

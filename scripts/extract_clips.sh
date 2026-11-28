@@ -35,6 +35,8 @@ while IFS=$'\t' read -r id start end; do
     status="ok"
     # Input seeking + stream copy starts on the preceding keyframe; the MP4 edit
     # list hides the pre-roll, so playback still begins at the requested time.
+    # Always the first audio stream (0:a:0): transcribe.py and snap_boundaries.py
+    # listen to the same one.
     if ! ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -ss "$start" -to "$end" -i "$INPUT" \
             -map 0:v:0 -map 0:a:0 -c copy "$out" 2>/dev/null; then
         # Codecs that cannot be stream-copied into MP4: re-encode at high quality.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Report GPU capabilities relevant to the pipeline:
 #   - CUDA transcription (faster-whisper / CTranslate2)
+#   - MLX transcription on Apple Silicon (mlx-whisper)
 #   - NVENC export encoding (FFmpeg)
 # Usage: bash scripts/detect_gpu.sh
 # Output: JSON. Always exits 0; a missing GPU is not an error.
@@ -32,15 +33,20 @@ fi
 
 # Can CTranslate2 see a CUDA device from the skill's venv?
 CUDA_DEVICES=0
+MLX=false
 VENV="$(shorts_venv)"
 if [ -n "$VENV" ]; then
     CUDA_DEVICES="$("$VENV/bin/python3" -c 'import ctranslate2; print(ctranslate2.get_cuda_device_count())' 2>/dev/null || echo 0)"
+    if [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] \
+        && "$VENV/bin/python3" -c 'import importlib.util as u, sys; sys.exit(u.find_spec("mlx_whisper") is None)' 2>/dev/null; then
+        MLX=true
+    fi
 fi
 [[ "$CUDA_DEVICES" =~ ^[0-9]+$ ]] || CUDA_DEVICES=0
 
 jq -n --arg name "$GPU_NAME" --arg driver "$DRIVER" --argjson vram "$VRAM_MB" \
     --arg encoders "$ENCODERS" --argjson nvenc "$NVENC_WORKS" --argjson cuda "$CUDA_DEVICES" \
-    --arg os "$(uname -s)" '
+    --argjson mlx "$MLX" --arg os "$(uname -s)" --arg arch "$(uname -m)" '
     {
       platform: $os,
       gpu_detected: ($name != ""),
@@ -48,10 +54,13 @@ jq -n --arg name "$GPU_NAME" --arg driver "$DRIVER" --argjson vram "$VRAM_MB" \
       driver_version: (if $driver != "" then $driver else null end),
       vram_mb: (if $vram > 0 then $vram else null end),
       cuda_transcription: ($cuda > 0),
+      mlx_transcription: $mlx,
       nvenc_available: $nvenc,
       nvenc_encoders: ($encoders | split(" ") | map(select(. != ""))),
       recommendation: (
-        if $os == "Darwin" then "macOS: transcription and encoding run on the CPU, which is fine on Apple Silicon (use --model small on older Intel Macs)"
+        if $mlx then "Apple Silicon: transcription runs on the GPU with MLX, several times faster than the CPU"
+        elif $os == "Darwin" and $arch == "arm64" then "Apple Silicon without mlx-whisper: transcription runs on the CPU; re-run setup.sh to add the MLX backend"
+        elif $os == "Darwin" then "Intel Mac: transcription runs on the CPU (use --model small for long videos)"
         elif $name == "" then "No NVIDIA GPU: transcription and encoding run on the CPU (use --model small for long videos)"
         elif $cuda == 0 then "GPU found but not usable for transcription from the skill venv: re-run setup.sh"
         elif $vram > 0 and $vram < 5000 then "Low VRAM: use --model small or --compute-type int8_float16"

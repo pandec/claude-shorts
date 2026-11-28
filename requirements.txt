@@ -1,3 +1,14 @@
 faster-whisper>=1.1.0
+# faster-whisper 1.2 passes an argument to av.open() that PyAV 19 removed.
+av<19
 numpy>=1.26
 opencv-python-headless>=4.9
+
+# MLX Whisper backend on Apple Silicon. setup.sh installs mlx-whisper itself
+# with --no-deps: it requires torch, which it needs only to convert models.
+# These are its run-time dependencies.
+mlx>=0.25; sys_platform == "darwin" and platform_machine == "arm64"
+numba; sys_platform == "darwin" and platform_machine == "arm64"
+scipy; sys_platform == "darwin" and platform_machine == "arm64"
+tiktoken; sys_platform == "darwin" and platform_machine == "arm64"
+more-itertools; sys_platform == "darwin" and platform_machine == "arm64"

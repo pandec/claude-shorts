@@ -47,7 +47,8 @@ else
     # Replace code directories wholesale so files removed upstream don't linger,
     # but keep remotion/node_modules to make re-installs fast.
     rm -rf "$SKILL_DIR/scripts" "$SKILL_DIR/references" "$SKILL_DIR/models" \
-           "$SKILL_DIR/remotion/src" "$SKILL_DIR/remotion/public"
+           "$SKILL_DIR/remotion/src" "$SKILL_DIR/remotion/public" \
+           "$SKILL_DIR/remotion/package-lock.json"   # replaced by bun.lock
 
     cp "$SCRIPT_DIR/SKILL.md" "$SCRIPT_DIR/setup.sh" "$SCRIPT_DIR/requirements.txt" \
        "$SCRIPT_DIR/LICENSE" "$SKILL_DIR/"

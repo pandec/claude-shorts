@@ -3,8 +3,8 @@
 # Usage: bash setup.sh
 #
 # Environment:
-#   SHORTS_VENV   Use/create the venv at this path (default: ~/.shorts-skill,
-#                 or ~/.video-skill if the claude-video skill already made one)
+#   SHORTS_VENV   Use/create the venv at this path (default: ~/.shorts-skill).
+#                 Set it to ~/.video-skill to share claude-video's venv.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,15 +20,18 @@ MISSING=()
 command -v ffmpeg &>/dev/null || MISSING+=("ffmpeg")
 command -v jq &>/dev/null || MISSING+=("jq")
 command -v node &>/dev/null || MISSING+=("nodejs")
-command -v npm &>/dev/null || MISSING+=("npm")
+command -v bun &>/dev/null || MISSING+=("bun")
 
 HAVE_UV=false
 command -v uv &>/dev/null && HAVE_UV=true
 
-# Pick a Python >= 3.10. The `python3` that ships with macOS (3.9) is too old,
-# so also look for versioned interpreters (Homebrew installs python3.12 etc.).
+# Python the venv is built from. With uv: 3.13, the version CI tests (uv
+# downloads its own build if needed, which a Homebrew upgrade cannot remove).
+# Without uv: the first Python >= 3.10, known-good versions first. The
+# `python3` that ships with macOS (3.9) is too old.
+UV_PYTHON="3.13"
 PYTHON_BIN=""
-for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
+for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
     if command -v "$candidate" &>/dev/null \
         && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
         PYTHON_BIN="$(command -v "$candidate")"
@@ -45,27 +48,37 @@ if [ ${#MISSING[@]} -gt 0 ]; then
     echo "[System] Install with: $(shorts_install_hint "${MISSING[@]}")"
     exit 1
 fi
-echo "[System] ffmpeg, jq, node present; Python: ${PYTHON_BIN:-provided by uv}"
+if [ "$HAVE_UV" = true ]; then
+    PYTHON_DESC="$UV_PYTHON via uv"
+else
+    PYTHON_DESC="$PYTHON_BIN"
+fi
+echo "[System] ffmpeg, jq, node, bun present; Python: $PYTHON_DESC"
 
 # --- Python virtual environment --------------------------------------------------
 
-if [ -n "${SHORTS_VENV:-}" ]; then
-    VENV="$SHORTS_VENV"
-elif [ -d "$HOME/.video-skill" ]; then
-    VENV="$HOME/.video-skill"
-    echo "[Python] Reusing shared venv at ~/.video-skill"
-else
-    VENV="$HOME/.shorts-skill"
-fi
+VENV="${SHORTS_VENV:-$HOME/.shorts-skill}"
+[ "$VENV" = "$HOME/.video-skill" ] && echo "[Python] Using the shared venv at ~/.video-skill"
 
 if [ ! -x "$VENV/bin/python3" ]; then
+    CLEAR=()
+    if [ -e "$VENV" ]; then
+        # A venv whose interpreter is gone, e.g. after Homebrew removed the
+        # Python it was built from. Rebuild it, but never clear a directory
+        # that is not a venv.
+        if [ ! -f "$VENV/pyvenv.cfg" ]; then
+            echo "[Python] ERROR: $VENV exists but is not a Python venv; move it or set SHORTS_VENV"
+            exit 1
+        fi
+        echo "[Python] The venv at $VENV is broken (no working python3); rebuilding it"
+        CLEAR=(--clear)
+    fi
     echo "[Python] Creating venv at $VENV..."
-    if [ "$HAVE_UV" = true ] && [ -n "$PYTHON_BIN" ]; then
-        uv venv --quiet --python "$PYTHON_BIN" "$VENV"
-    elif [ "$HAVE_UV" = true ]; then
-        uv venv --quiet --python 3.12 "$VENV"
+    if [ "$HAVE_UV" = true ]; then
+        uv venv --quiet ${CLEAR[@]+"${CLEAR[@]}"} --python "$UV_PYTHON" "$VENV" \
+            || { [ -n "$PYTHON_BIN" ] && uv venv --quiet --clear --python "$PYTHON_BIN" "$VENV"; }
     else
-        "$PYTHON_BIN" -m venv "$VENV"
+        "$PYTHON_BIN" -m venv ${CLEAR[@]+"${CLEAR[@]}"} "$VENV"
     fi
 fi
 
@@ -80,9 +93,21 @@ pip_install() {
 echo "[Python] Installing packages (faster-whisper, numpy, opencv)..."
 if "$VENV/bin/python3" -c "import cv2; assert hasattr(cv2, 'FaceDetectorYN')" 2>/dev/null; then
     # An OpenCV build is already present (e.g. shared venv); don't install a second one.
-    pip_install "faster-whisper>=1.1.0" "numpy>=1.26"
+    REQS="$(mktemp "${TMPDIR:-/tmp}/shorts-requirements.XXXXXX")"
+    grep -v '^opencv' "$SCRIPT_DIR/requirements.txt" > "$REQS"
+    pip_install -r "$REQS"
+    rm -f "${REQS:?}"
 else
     pip_install -r "$SCRIPT_DIR/requirements.txt"
+fi
+
+IS_APPLE_SILICON=false
+[ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] && IS_APPLE_SILICON=true
+if [ "$IS_APPLE_SILICON" = true ]; then
+    # Its run-time dependencies are in requirements.txt; --no-deps skips torch.
+    echo "[Python] Apple Silicon — installing mlx-whisper (GPU transcription)..."
+    pip_install --no-deps "mlx-whisper>=0.4.3,<0.5" \
+        || echo "[Python] WARNING: could not install mlx-whisper; transcription will use the CPU"
 fi
 
 # GPU transcription needs the CUDA runtime libraries that CTranslate2 loads
@@ -97,16 +122,23 @@ if command -v nvidia-smi &>/dev/null && nvidia-smi &>/dev/null; then
         pip_install $CUDA_PIP \
             || echo "[Python] WARNING: could not install CUDA wheels; transcription will use the CPU"
     fi
+elif [ "$IS_APPLE_SILICON" = true ]; then
+    echo "[Python] Apple Silicon — transcription runs on the GPU with MLX; no CUDA needed"
 elif [ "$(uname -s)" = "Darwin" ]; then
-    echo "[Python] macOS — transcription runs on the CPU (Apple Accelerate); no CUDA needed"
+    echo "[Python] Intel Mac — transcription runs on the CPU; no CUDA needed"
 else
     echo "[Python] No NVIDIA GPU detected — transcription will run on the CPU"
 fi
 
+# Do not import faster_whisper next to cv2: both bundle FFmpeg (PyAV and
+# OpenCV), and macOS then warns about duplicate classes.
 "$VENV/bin/python3" - <<'PY'
-import ctranslate2, cv2, faster_whisper
-print(f"[Python] faster-whisper {faster_whisper.__version__}, OpenCV {cv2.__version__}, "
-      f"CUDA devices visible: {ctranslate2.get_cuda_device_count()}")
+import importlib.metadata, importlib.util
+import ctranslate2, cv2
+mlx = "yes" if importlib.util.find_spec("mlx_whisper") else "no"
+print(f"[Python] faster-whisper {importlib.metadata.version('faster-whisper')}, "
+      f"OpenCV {cv2.__version__}, CUDA devices visible: {ctranslate2.get_cuda_device_count()}, "
+      f"MLX: {mlx}")
 PY
 echo "[Python] Venv ready: $VENV"
 echo ""
@@ -118,13 +150,17 @@ if [ ! -f "$SCRIPT_DIR/remotion/package.json" ]; then
     exit 1
 fi
 
-echo "[Node] Installing Remotion dependencies..."
-(cd "$SCRIPT_DIR/remotion" && { npm ci --no-audit --no-fund --loglevel=error || npm install --no-audit --no-fund --loglevel=error; })
+echo "[Node] Installing Remotion dependencies (bun)..."
+(cd "$SCRIPT_DIR/remotion" && bun install --frozen-lockfile)
 
 echo "[Node] Making sure Remotion has a browser (Chrome Headless Shell)..."
-if ! (cd "$SCRIPT_DIR/remotion" && npx --no-install remotion browser ensure >/dev/null 2>&1); then
+if ! (cd "$SCRIPT_DIR/remotion" && ./node_modules/.bin/remotion browser ensure >/dev/null 2>&1); then
     echo "[Node] NOTE: could not pre-download the browser. Remotion will retry on first render."
-    echo "       To use an installed Chrome/Chromium instead: export SHORTS_CHROME=\$(command -v chromium)"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        echo "       To use Google Chrome instead: export SHORTS_CHROME=\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\""
+    else
+        echo "       To use an installed Chrome/Chromium instead: export SHORTS_CHROME=\$(command -v chromium)"
+    fi
 fi
 echo "[Node] Remotion ready"
 echo ""

@@ -1,27 +1,37 @@
 #!/usr/bin/env bash
 # Shared helpers for the shorts shell scripts. Source this file; do not run it.
 
+# Numbers must print with a decimal point (awk/printf), whatever the user's
+# locale: a comma breaks jq --argjson and FFmpeg filter graphs.
+export LC_ALL=C
+
 # Directory for intermediate files. Defaults to the XDG cache dir rather than
 # /tmp, which is a RAM-backed tmpfs on Arch-based systems (Omarchy) and others.
 shorts_tmp_root() {
     echo "${SHORTS_TMP:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-shorts}"
 }
 
-# Python venv used by the pipeline (shared with claude-video if present).
+# Marker file that preflight.sh writes into each work directory it creates.
+# uninstall.sh deletes only directories that carry it.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+SHORTS_WORK_MARKER=".claude-shorts-work"
+
+# Python venv used by the pipeline: SHORTS_VENV, else the skill's own
+# ~/.shorts-skill, else a ~/.video-skill venv that older setups shared.
 shorts_venv() {
     if [ -n "${SHORTS_VENV:-}" ] && [ -x "$SHORTS_VENV/bin/python3" ]; then
         echo "$SHORTS_VENV"
-    elif [ -x "$HOME/.video-skill/bin/python3" ]; then
-        echo "$HOME/.video-skill"
     elif [ -x "$HOME/.shorts-skill/bin/python3" ]; then
         echo "$HOME/.shorts-skill"
+    elif [ -x "$HOME/.video-skill/bin/python3" ]; then
+        echo "$HOME/.video-skill"
     fi
 }
 
 # Install hint for the local package manager. Takes generic names
-# (ffmpeg jq python nodejs npm yt-dlp) and maps them where distros differ.
+# (ffmpeg jq python nodejs bun yt-dlp) and maps them where distros differ.
 shorts_install_hint() {
-    local manager="" pkg out=""
+    local manager="" pkg out="" extra=""
     if command -v pacman &>/dev/null; then manager="pacman"
     elif command -v apt-get &>/dev/null; then manager="apt"
     elif command -v dnf &>/dev/null; then manager="dnf"
@@ -30,18 +40,23 @@ shorts_install_hint() {
     for pkg in "$@"; do
         case "$manager:$pkg" in
             brew:nodejs) pkg="node" ;;
-            brew:npm) continue ;;                      # ships with node
+            brew:bun) pkg="oven-sh/bun/bun" ;;
+            *:bun) extra="; bun: curl -fsSL https://bun.sh/install | bash"; continue ;;
             apt:python) pkg="python3 python3-venv" ;;
             dnf:python) pkg="python3" ;;
         esac
         out="$out $pkg"
     done
+    if [ -z "$out" ]; then
+        echo "${extra#; }"
+        return
+    fi
     case "$manager" in
-        pacman) echo "sudo pacman -S --needed$out" ;;
-        apt) echo "sudo apt install$out" ;;
-        dnf) echo "sudo dnf install$out" ;;
-        brew) echo "brew install$out" ;;
-        *) echo "install:$out (macOS: get Homebrew from https://brew.sh)" ;;
+        pacman) echo "sudo pacman -S --needed$out$extra" ;;
+        apt) echo "sudo apt install$out$extra" ;;
+        dnf) echo "sudo dnf install$out$extra" ;;
+        brew) echo "brew install$out$extra" ;;
+        *) echo "install:$out (macOS: get Homebrew from https://brew.sh)$extra" ;;
     esac
 }
 

@@ -59,7 +59,7 @@ else
 fi
 
 if [ ! -d "$ROOT_DIR/remotion/node_modules/remotion" ]; then
-    ERRORS+=("Remotion dependencies not installed — run: (cd $ROOT_DIR/remotion && npm ci)")
+    ERRORS+=("Remotion dependencies not installed — run: bash $ROOT_DIR/setup.sh")
 fi
 if [ ! -f "$ROOT_DIR/models/face_detection_yunet_2023mar.onnx" ]; then
     ERRORS+=("Face detection model missing from $ROOT_DIR/models — re-run install.sh")
@@ -106,6 +106,7 @@ if [ -f "$INPUT" ]; then
     OUTPUT_DIR="${OUTPUT_BASE%/}/$SLUG"
 
     if mkdir -p "$WORK_DIR/clips" "$WORK_DIR/render" "$WORK_DIR/qa" 2>/dev/null; then
+        : > "$WORK_DIR/$SHORTS_WORK_MARKER"   # lets uninstall.sh --all recognise it
         [ -f "$WORK_DIR/transcript.json" ] && CACHED_TRANSCRIPT=true
         # Rough need: the source's size again for clips, renders and exports.
         INPUT_KB=$((SIZE / 1024))

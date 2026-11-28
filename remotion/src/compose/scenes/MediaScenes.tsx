@@ -1,8 +1,9 @@
-import { AbsoluteFill, Easing, Img, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Img, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { HEIGHT, WIDTH } from "../../styles/layout";
 import { fitLine } from "../text";
 import { BOX, Lines, SafeBox, alpha, rise, useCompose, useEnter, useFit } from "../theme";
 import type { SceneOf } from "../types";
+import { WrittenLogo } from "../WrittenLogo";
 
 const ease = Easing.inOut(Easing.cubic);
 
@@ -129,6 +130,13 @@ export const ImageScene: React.FC<{ scene: SceneOf<"image"> }> = ({ scene }) => 
   );
 };
 
+/** The largest box the outro logo may fill. */
+const LOGO = { width: 640, height: 340 };
+const logoBox = ([w, h]: [number, number]) => {
+  const scale = Math.min(LOGO.width / w, LOGO.height / h);
+  return { width: Math.round(w * scale), height: Math.round(h * scale) };
+};
+
 export const OutroScene: React.FC<{ scene: SceneOf<"outro"> }> = ({ scene }) => {
   const { theme, asset, lang } = useCompose();
   const fit = useFit();
@@ -137,17 +145,24 @@ export const OutroScene: React.FC<{ scene: SceneOf<"outro"> }> = ({ scene }) => 
   const title = scene.title && fit(scene.title, "heading", { width: BOX.width, maxSize: 96, maxLines: 3, balance: true });
   const detail = scene.detail && fit(scene.detail, "body", { width: BOX.width, maxSize: 44, maxLines: 2 });
   const ctaSize = fitLine(scene.cta, { role: "heading", font: theme.fonts.heading, lang, width: BOX.width - 120, maxSize: 64 });
+  const { fps } = useVideoConfig();
+  const reveal = scene.logo && theme.logo ? theme.logo_reveal : null;
+  // A written logo starts once the scene is in; the rest enters near its end.
+  const write = reveal ? { from: scene.transition.frames, frames: Math.round(reveal.duration * fps) } : null;
+  const after = write ? write.from + Math.round(write.frames * 0.85) - 6 : 0;
   const logo = useEnter(0);
-  const head = useEnter(6);
-  const cta = useEnter(14, 12);
-  const tail = useEnter(22);
-  const pulse = 1 + 0.025 * Math.max(0, Math.sin(((frame - 30) / 30) * Math.PI));
+  const head = useEnter(after + 6);
+  const cta = useEnter(after + 14, 12);
+  const tail = useEnter(after + 22);
+  const pulse = 1 + 0.025 * Math.max(0, Math.sin(((frame - after - 30) / 30) * Math.PI));
   const cased = theme.fonts.heading.uppercase ? scene.cta.toLocaleUpperCase(lang) : scene.cta;
   return (
     <SafeBox valign={scene.valign} style={{ alignItems: "center", gap: 56 }}>
-      {scene.logo && theme.logo && (
-        <Img src={asset(theme.logo)} style={{ maxWidth: 640, maxHeight: 340, objectFit: "contain", opacity: logo, transform: `scale(${0.85 + 0.15 * logo})` }} />
-      )}
+      {scene.logo && theme.logo && (reveal && write ? (
+        <WrittenLogo src={asset(theme.logo)} reveal={reveal} progress={(frame - write.from) / write.frames} {...logoBox(reveal.size)} />
+      ) : (
+        <Img src={asset(theme.logo)} style={{ maxWidth: LOGO.width, maxHeight: LOGO.height, objectFit: "contain", opacity: logo, transform: `scale(${0.85 + 0.15 * logo})` }} />
+      ))}
       {title && <Lines layout={title} role="heading" color={text} align="center" style={rise(head, 40)} />}
       <div style={{
         padding: `${Math.round(ctaSize * 0.5)}px ${Math.round(ctaSize * 0.9)}px`, borderRadius: 999, background: accent, color: accent_text,

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,11 +66,25 @@ NOT_READ = {"outro": {"cta", "detail"}, "screenshot": {"url"}}
 COMMON = {"type", "duration", "transition"}
 TOP = {"version", "id", "name", "theme", "fps", "lang", "progress_bar", "transition", "valign", "scenes",
        "voiceover", "notes"}
-THEME_TOP = {"version", "name", "colors", "fonts", "logo", "background", "radius", "notes"}
+THEME_TOP = {"version", "name", "colors", "fonts", "logo", "logo_reveal", "background", "radius", "notes"}
+REVEAL_KEYS = {"type", "strokes", "duration"}
+STROKES_TOP = {"version", "size", "strokes", "wipes", "notes"}
 COLORS_REQUIRED = ("background", "text", "accent")
 COLORS_OPTIONAL = ("surface", "muted", "accent_text")
 FONT_KEYS = {"family", "files", "weight", "stretch", "uppercase", "letter_spacing", "line_height"}
 FACE_KEYS = {"path", "weight", "stretch", "style", "unicode_range"}
+
+
+def png_size(path):
+    """(width, height) of a PNG file, None for anything else."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack(">II", head[16:24])
 
 
 class StoryboardError(ValueError):
@@ -371,6 +386,13 @@ class Checker:
         logo = None
         if data.get("logo") is not None:
             logo = self.file(f"{where} logo", base_dir, data["logo"], IMAGE_EXT)
+        reveal = None
+        if data.get("logo_reveal") is not None:
+            if data.get("logo") is None:
+                self.error(f"{where} logo_reveal", "needs a logo")
+            else:
+                reveal = self.logo_reveal(f"{where} logo_reveal", base_dir, data["logo_reveal"],
+                                          resolve(base_dir, data["logo"]))
         background = data.get("background", "glow")
         if background not in ("glow", "grid", "plain"):
             self.error(f"{where} background", "must be glow, grid or plain")
@@ -379,7 +401,65 @@ class Checker:
             self.error(f"{where} radius", "must be 0-80 px")
         return {"name": str(data.get("name", "")), "colors": out_colors,
                 "fonts": {"heading": heading, "body": body}, "logo": logo,
-                "background": background, "radius": radius}
+                "logo_reveal": reveal, "background": background, "radius": radius}
+
+    def logo_reveal(self, where, base_dir, value, logo_path):
+        """The pen strokes that write the logo on; their data goes into the props."""
+        if not isinstance(value, dict):
+            self.error(where, 'must be an object such as {"type": "write", "strokes": "logo-strokes.json"}')
+            return None
+        for key in sorted(set(value) - REVEAL_KEYS):
+            self.error(where, f"unknown field {key!r}")
+        if value.get("type") != "write":
+            self.error(f"{where}.type", 'must be "write"')
+        duration = value.get("duration", 1.6)
+        if not is_number(duration) or not 0.5 <= duration <= 4:
+            self.error(f"{where}.duration", "must be 0.5-4 s")
+        if not isinstance(value.get("strokes"), str):
+            self.error(f"{where}.strokes", "must be the path of a strokes JSON file")
+            return None
+        path = resolve(base_dir, value["strokes"])
+        at = f"{where} strokes {path}"
+        try:
+            data = read_json(path)
+        except (OSError, ValueError) as err:
+            self.error(at, f"cannot read: {err}")
+            return None
+        if not isinstance(data, dict):
+            self.error(at, "must be a JSON object")
+            return None
+        if data.get("version") != VERSION:
+            self.error(at, f"version must be {VERSION}")
+        for key in sorted(set(data) - STROKES_TOP):
+            self.error(at, f"unknown field {key!r}")
+        size = data.get("size")
+        if not (isinstance(size, list) and len(size) == 2 and all(is_number(v) and v > 0 for v in size)):
+            self.error(f"{at} size", "must be [width, height] of the logo in px")
+            size = None
+        elif png_size(logo_path) not in (None, tuple(size)):
+            self.error(f"{at} size", f"is {size}, the logo is {list(png_size(logo_path))} px")
+        strokes = []
+        items = data.get("strokes")
+        if not isinstance(items, list) or not items:
+            self.error(at, "strokes must be a non-empty list")
+            items = []
+        for i, stroke in enumerate(items):
+            points = stroke.get("points") if isinstance(stroke, dict) else None
+            for key in sorted(set(stroke) - {"name", "points"}) if isinstance(stroke, dict) else []:
+                self.error(f"{at} strokes[{i}]", f"unknown field {key!r}")
+            if not (isinstance(points, list) and len(points) >= 2 and all(
+                    isinstance(p, list) and len(p) == 3 and all(is_number(v) for v in p) and p[2] > 0
+                    for p in points)):
+                self.error(f"{at} strokes[{i}].points", "must be 2 or more [x, y, radius] points, radius > 0")
+                continue
+            strokes.append(points)
+        wipes = data.get("wipes", [])
+        if not (isinstance(wipes, list) and all(
+                isinstance(w, list) and len(w) == 4 and all(is_number(v) for v in w) and w[2] > 0 and w[3] > 0
+                for w in wipes)):
+            self.error(f"{at} wipes", "must be a list of [x, y, width, height] boxes")
+            wipes = []
+        return {"type": "write", "duration": duration, "size": size, "strokes": strokes, "wipes": wipes}
 
     def storyboard(self, path, data):
         if not isinstance(data, dict):

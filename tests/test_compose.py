@@ -230,3 +230,58 @@ def test_export_limits_true_peak(tmp_path):
                           capture_output=True, text=True)
     files = json.loads(proc.stdout)["files"]
     assert len(files) == 3 and all(f["true_peak_dbtp"] <= -0.5 for f in files), files
+
+
+def strokes_file(brand, **over):
+    data = {"version": 1, "size": [120, 60], "strokes": [
+        {"name": "R", "points": [[10, 50, 4], [30, 10, 5.5]]},
+        {"points": [[60, 10, 3], [90, 50, 3], [110, 30, 2]]},
+    ], "wipes": [[0, 52, 120, 8]]}
+    data.update(over)
+    return write(brand / "brand" / "logo-strokes.json", data)
+
+
+def set_reveal(brand, reveal):
+    theme = brand / "brand" / "theme.json"
+    data = json.loads(theme.read_text())
+    data["logo_reveal"] = reveal
+    write(theme, data)
+
+
+def test_logo_reveal_inlines_the_strokes_and_defaults_to_none(brand):
+    props, _ = cs.check(str(board(brand)))
+    assert props["theme"]["logo_reveal"] is None
+    strokes_file(brand)
+    set_reveal(brand, {"type": "write", "strokes": "logo-strokes.json", "duration": 1.5})
+    props, _ = cs.check(str(board(brand)))
+    assert props["theme"]["logo_reveal"] == {
+        "type": "write", "duration": 1.5, "size": [120, 60],
+        "strokes": [[[10, 50, 4], [30, 10, 5.5]], [[60, 10, 3], [90, 50, 3], [110, 30, 2]]],
+        "wipes": [[0, 52, 120, 8]],
+    }
+
+
+@pytest.mark.parametrize("reveal, over, message", [
+    ({"type": "draw"}, {}, 'must be "write"'),
+    ({"duration": 9}, {}, "must be 0.5-4 s"),
+    ({"speed": 2}, {}, "unknown field 'speed'"),
+    ({"strokes": "missing.json"}, {}, "cannot read"),
+    ({}, {"size": [120]}, "[width, height]"),
+    ({}, {"strokes": []}, "non-empty list"),
+    ({}, {"strokes": [{"points": [[1, 2, 3]]}]}, "2 or more [x, y, radius] points"),
+    ({}, {"strokes": [{"points": [[1, 2, 0], [3, 4, 1]]}]}, "radius > 0"),
+    ({}, {"strokes": [{"points": [[1, 2, 3], [3, 4, 1]], "width": 4}]}, "unknown field 'width'"),
+    ({}, {"wipes": [[0, 0, 0, 5]]}, "[x, y, width, height]"),
+])
+def test_invalid_logo_reveal_names_the_problem(brand, reveal, over, message):
+    strokes_file(brand, **over)
+    set_reveal(brand, {"type": "write", "strokes": "logo-strokes.json", **reveal})
+    assert message in errors_of(board(brand))
+
+
+def test_logo_reveal_size_must_match_a_png_logo(brand):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (200).to_bytes(4, "big") + (60).to_bytes(4, "big")
+    (brand / "brand" / "logo.png").write_bytes(png + b"\x08\x06\x00\x00\x00")
+    strokes_file(brand)
+    set_reveal(brand, {"type": "write", "strokes": "logo-strokes.json"})
+    assert "the logo is [200, 60] px" in errors_of(board(brand))

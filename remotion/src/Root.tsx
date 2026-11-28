@@ -23,6 +23,7 @@ const composeDefaults: ComposeVideoProps = {
       body: { family: "", faces: [], weight: 400, stretch: "100%", uppercase: false, letter_spacing: 0, line_height: 1.3 },
     },
     logo: null,
+    logo_reveal: null,
     background: "glow",
     radius: 28,
   },

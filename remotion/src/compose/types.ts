@@ -74,6 +74,21 @@ export const ThemeFontSchema = z.object({
 });
 export type ThemeFont = z.infer<typeof ThemeFontSchema>;
 
+/**
+ * Pen strokes that write the logo on (theme `logo_reveal`, strokes file format
+ * in references/compose.md). Coordinates are logo pixels; each point is
+ * [x, y, radius]. Wipes are [x, y, width, height] boxes revealed left to right
+ * after the strokes.
+ */
+export const LogoRevealSchema = z.object({
+  type: z.literal("write"),
+  duration: z.number(),
+  size: Pair,
+  strokes: z.array(z.array(z.tuple([z.number(), z.number(), z.number()]))),
+  wipes: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
+});
+export type LogoReveal = z.infer<typeof LogoRevealSchema>;
+
 export const ThemeSchema = z.object({
   name: z.string(),
   colors: z.object({
@@ -86,6 +101,7 @@ export const ThemeSchema = z.object({
   }),
   fonts: z.object({ heading: ThemeFontSchema, body: ThemeFontSchema }),
   logo: z.string().nullable(),
+  logo_reveal: LogoRevealSchema.nullable(),
   background: z.enum(["glow", "grid", "plain"]),
   radius: z.number(),
 });

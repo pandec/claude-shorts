@@ -208,8 +208,45 @@ Relative paths resolve against the theme file's folder.
   `letter_spacing` (em), `line_height` and `uppercase` say how the role is used.
 - `logo`: `.png/.jpg/.webp/.svg`, shown on the outro. Use a version made for a dark
   or light background to match `background`.
+- `logo_reveal` (optional): `{"type": "write", "strokes": "logo-strokes.json",
+  "duration": 1.6}` writes the logo on as if with a pen, stroke by stroke, instead
+  of fading it in. `duration` is the whole write-on in seconds (0.5–4, default 1.6);
+  it starts when the outro's transition ends, and the outro's line, button and
+  contact line enter near its end. Without `logo_reveal` the logo fades in.
 - `background`: `glow` (two slow, soft light spots), `grid` (glow plus a faint grid)
   or `plain`. `radius`: corner radius of frames and cards, px.
+
+### Logo strokes file (version 1)
+
+The pen path for `logo_reveal`, in the logo's own pixels. Each stroke uncovers the
+logo along its centreline: a disc of the point's radius slides from point to point.
+Strokes run in order, in the direction of their points, with an eased speed;
+pen time is proportional to stroke length, and each stroke starts when the one
+before is 90 % done. `wipes` (optional) are boxes uncovered left to right after the
+strokes, in the last 20 % of the duration, for text that is not handwriting. The
+last frame shows the whole logo.
+
+```json
+{
+  "version": 1,
+  "size": [1200, 763],
+  "strokes": [
+    {"name": "R stem", "points": [[606, 133, 6.6], [604, 120, 6.6], [598, 108, 7.0]]}
+  ],
+  "wipes": [[0, 695, 1200, 68]],
+  "notes": "free text"
+}
+```
+
+- `size`: the logo's width and height in px; checked against a PNG logo.
+- `points`: 2 or more `[x, y, radius]`. Make the radius cover the letter's width
+  at that point plus 2–3 px, no more, or the disc uncovers a neighbouring stroke
+  early.
+- To author: skeletonise the logo's alpha (scikit-image `skeletonize`, radius from
+  `scipy.ndimage.distance_transform_edt`), split the skeleton at its junctions,
+  then join and orient the branches in writing order by hand; smooth them and
+  resample to about one point per 7 px. Check every pixel of the logo lies inside
+  a disc, and look at frames across the write-on.
 
 ## Storyboard format (version 1)
 
@@ -265,7 +302,7 @@ for that.
 | `screenshot` | **`image`**, `frame` (`phone`\|`browser`), `url` (browser bar), `caption`†, `scroll` ([0, 0]: fractions of the scrollable height, start to end), `zoom` ([1, 1]) | A capture in a device frame, scrolling and zooming. In the phone frame the page starts below the status band with the dynamic island; the visible window is 588 × 1155 px, about 766 CSS px of a 390 px wide capture |
 | `image` | **`image`**, `caption`†, `fit` (`cover`\|`contain`), `focus` ([0.5, 0.5]), `zoom` ([1, 1.12]) | Full-bleed picture with a slow push-in, or a card |
 | `quote` | **`text`**†, **`author`**, `source` | A real, attributed statement (Rule 2) |
-| `outro` | **`cta`**, `title`†, `detail`, `logo` (true) | Logo, line, call-to-action button, contact line |
+| `outro` | **`cta`**, `title`†, `detail`, `logo` (true) | Logo (written on with the theme's `logo_reveal`), line, call-to-action button, contact line |
 
 Unknown fields are errors, so a typo cannot pass silently.
 

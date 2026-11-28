@@ -1,7 +1,10 @@
-"""Unit tests for the pure-Python parts of the pipeline (no GPU, model or FFmpeg)."""
+"""Pipeline regression tests with generated transcript, audio and video fixtures."""
 import json
 import os
+import subprocess
 import sys
+from pathlib import Path
+import shutil
 
 import pytest
 
@@ -159,11 +162,11 @@ def test_lead_in_does_not_reach_into_previous_word():
 
 # --- captions ---------------------------------------------------------------------
 
-def run_apply(tmp_path, words, seg, edits=None, keep_fillers=False):
+def run_apply(tmp_path, words, seg, edits=None, keep_fillers=False, language="en"):
     transcript = tmp_path / "t.json"
     segments = tmp_path / "s.json"
     out = tmp_path / "c.json"
-    transcript.write_text(json.dumps({"words": words}))
+    transcript.write_text(json.dumps({"words": words, "language": language}))
     segments.write_text(json.dumps({"segments": [seg]}))
     argv = ["captions.py", "apply", "--segments", str(segments), "--transcript", str(transcript),
             "--output", str(out)]
@@ -254,6 +257,7 @@ def test_brief_false_positives_are_ignored():
     ({"avg_count": 1.0, "avg_size_pct": 1.0, "center_bias": 0.2, "frames_with_faces": 16, "total_frames": 16}, "screen"),
 ])
 def test_content_classification(stats, expected):
+    stats["multi_face_fraction"] = 1 if expected == "podcast" else 0
     assert detect_content.classify(stats)[0] == expected
 
 
@@ -443,3 +447,325 @@ def test_stretched_word_keeps_its_caption_after_a_pause_is_cut(tmp_path, capsys)
     assert [c["text"] for c in caps] == [" Wait", " what?"]
     assert caps[0]["startMs"] == 200 and caps[0]["endMs"] == 800
     assert caps[1]["startMs"] == 900
+
+
+@pytest.mark.parametrize("word", [(1.90, 1.98), (0, 0.03), (3.97, 4)])
+def test_short_protected_word_survives_margins_and_slivers(word):
+    keep, _ = jumpcut.plan_cuts(4, [(0, 4)], [], [word])
+    assert any(a <= word[0] and word[1] <= b for a, b in keep)
+
+
+def ffmpeg(out, *args):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args, str(out)], check=True)
+
+
+@pytest.mark.parametrize("picture", [4, 1])
+def test_cut_encodes_all_frames_on_the_audio_clock(tmp_path, picture):
+    from shorts_common import probe
+    src, dst = tmp_path / "odd.mp4", tmp_path / "cut.mp4"
+    ffmpeg(src, "-f", "lavfi", "-i", f"testsrc=size=161x91:r=10:d={picture}",
+           "-f", "lavfi", "-i", "sine=d=4:r=48000", "-c:v", "libx264",
+           "-pix_fmt", "yuv444p", "-c:a", "aac")
+    keep = [[i * 0.3, i * 0.3 + 0.13] for i in range(12)]
+    assert jumpcut.cut_clip(str(src), str(dst), keep, 10) is None
+    video, audio = probe(dst)["streams"]
+    assert int(video["nb_frames"]) == 16
+    assert (video["width"], video["height"]) == (162, 92)
+    assert float(video["duration"]) == pytest.approx(1.6, abs=0.001)
+    assert float(audio["duration"]) == pytest.approx(1.56, abs=0.002)
+
+
+def test_failed_audio_verification_preserves_previous_clip(tmp_path):
+    src, dst = tmp_path / "source.mp4", tmp_path / "cut.mp4"
+    ffmpeg(src, "-f", "lavfi", "-i", "color=s=64x64:r=10:d=4", "-f", "lavfi", "-i",
+           "sine=d=1", "-c:v", "libx264", "-c:a", "aac")
+    dst.write_bytes(b"previous")
+    assert "audio ends" in jumpcut.cut_clip(str(src), str(dst), [[0, 3.5]], 10)
+    assert dst.read_bytes() == b"previous"
+
+
+def test_minimum_extension_and_padding_respect_maximum():
+    words = make_words(["Start.", " ".join(["word"] * 100)], start=0.2)
+    start, end, first, last, _ = snap.snap_segment(words, {"start": 0.2, "end": 0.5}, 60, 5, 10)
+    assert 5 <= end - start <= 10 and start <= words[first]["start"] < words[last]["end"] <= end
+    single = [{"i": 0, "start": 1, "end": 10.98, "text": "long."}]
+    start, end, _, _, _ = snap.snap_segment(single, {"start": 1, "end": 11}, 20, 5, 10)
+    assert end - start <= 10 and start <= 1 and end >= 10.98
+    with pytest.raises(ValueError, match="unsatisfiable"):
+        snap.snap_segment(single, {"start": 1, "end": 8}, 20, 5, 8)
+    single[0]["end"] = 1.5
+    assert "unsatisfiable" in " ".join(snap.snap_segment(
+        single, {"start": 1, "end": 1.5}, 1.5, 5, 10)[-1])
+
+
+@pytest.mark.parametrize("language,term,removed",
+                         [("en", "um", True), ("de", "er", False), ("pt", "um", False),
+                          ("pl", "yyy", True), ("pl", "mhm", False), (None, "um", False)])
+def test_filler_decision_matches_language_and_explicit_correction(tmp_path, language, term, removed):
+    from shorts_common import WordEdits
+    words = make_words([term])
+    seg = {"id": 1, "start": 0, "end": 3}
+    assert bool(run_apply(tmp_path, words, seg, language=language)) != removed
+    correction = {"replace": {"0": "jeden"}, "delete": [0]}
+    caps = run_apply(tmp_path, words, seg, edits={"1": correction}, language=language)
+    assert [c["text"] for c in caps] == [" jeden"]
+    assert WordEdits(correction, language).resolve(words[0])[0] == " jeden"
+
+
+def test_jumpcut_cli_protects_full_corrected_word(tmp_path, monkeypatch, capsys):
+    words = [{"i": 0, "start": 0, "end": 2.8, "text": " um"}]
+    (tmp_path / "t").write_text(json.dumps({"words": words, "language": "en"}))
+    (tmp_path / "s").write_text(json.dumps({"segments": [{"id": 1, "start": 0, "end": 4}]}))
+    (tmp_path / "e").write_text(json.dumps({"1": {"replace": {"0": "one"}}}))
+    (tmp_path / "clip_01.mp4").touch()
+    monkeypatch.setattr(jumpcut, "video_info", lambda _: {"duration": 4, "fps": 30})
+    monkeypatch.setattr(jumpcut, "detect_silences", lambda _: ([(0, 4)], -35))
+    monkeypatch.setattr(sys, "argv", ["jumpcut", "--segments", str(tmp_path / "s"), "--transcript",
+                                     str(tmp_path / "t"), "--clips-dir", str(tmp_path),
+                                     "--edits", str(tmp_path / "e"), "--dry-run"])
+    jumpcut.main()
+    report = json.loads(capsys.readouterr().out)["segments"][0]
+    assert report["filler_words_cut"] == 0 and report["new_duration"] >= 2.8
+
+
+def test_silence_cannot_trim_words_or_bleed_into_neighbors(monkeypatch):
+    words = [{"text": " finish.", "start": 1, "end": 1.5},
+             {"text": " next.", "start": 1.5, "end": 2}]
+    monkeypatch.setattr(snap, "detect_silences", lambda *args: [(0.6, 1.18), (1.30, 1.38)])
+    start, end, _, _, notes = snap.snap_segment(words, {"start": 1, "end": 1.4}, 4, 0, 3, "file")
+    assert start <= 1 and end == 1.5
+    assert any("disagrees" in note for note in notes)
+
+
+def test_silence_detection_uses_first_track_and_reports_failure(tmp_path):
+    src = tmp_path / "tracks.mkv"
+    ffmpeg(src, "-f", "lavfi", "-i", "sine=d=3", "-f", "lavfi", "-i", "anullsrc=d=3:cl=stereo",
+           "-map", "0:a", "-map", "1:a", "-disposition:a:0", "0", "-disposition:a:1", "default")
+    assert snap.detect_silences(str(src), 1, 2) == []
+    assert snap.detect_silences(str(tmp_path / "missing"), 1, 2) is None
+
+
+def test_visual_only_approval_stays_in_the_gap():
+    words = make_words(["Opening."])
+    assert snap.snap_segment(words, {"start": 50, "end": 55}, 60, 5, 10)[:4] == (50, 55, None, None)
+
+
+def test_invalid_word_order_is_rejected_before_bisect(tmp_path):
+    transcript = tmp_path / "t.json"
+    for times in [[(0.1, 1.9), (0.2, 0.3)], [(0.1, 0.2), (2, 2)]]:
+        transcript.write_text(json.dumps({"words": [{"start": a, "end": b, "text": " word"}
+                                                  for a, b in times]}))
+        with pytest.raises(SystemExit):
+            snap.load_words(transcript)
+
+
+def test_overlap_includes_padding_and_all_nested_approvals():
+    segments = [{"id": 1, "start": 0, "end": 10, "word_start": 0, "word_end": 5},
+                {"id": 2, "start": 2, "end": 3, "word_start": 1, "word_end": 2},
+                {"id": 3, "start": 9.9, "end": 12, "word_start": 6, "word_end": 7}]
+    warnings = snap.overlap_warnings(segments)
+    assert len(warnings) == 2 and "shared words" in warnings[0] and "0.100s" in warnings[1]
+
+
+def test_missing_uncut_backup_preserves_cut_and_manifest(tmp_path, monkeypatch):
+    clip = tmp_path / "clip_01.mp4"
+    clip.write_bytes(b"cut")
+    data = {"segments": [{"id": 1, "keep": [[0, 1]], "render_duration": 1}]}
+    manifest = tmp_path / "segments"
+    manifest.write_text(json.dumps(data))
+    monkeypatch.setattr(sys, "argv", ["jumpcut", "--segments", str(manifest), "--transcript",
+                                     "unused", "--clips-dir", str(tmp_path), "--restore"])
+    with pytest.raises(SystemExit):
+        jumpcut.main()
+    assert json.loads(manifest.read_text()) == data and clip.read_bytes() == b"cut"
+
+
+def test_rerun_recovers_interrupted_manifest_write(tmp_path, monkeypatch):
+    clip, backup = str(tmp_path / "live"), str(tmp_path / "original")
+    Path(clip).write_bytes(b"old")
+    Path(backup).write_bytes(b"uncut")
+    Path(backup + ".staged.mp4").write_bytes(b"new")
+    change = {"keep": [[0, 1]], "render_duration": 1}
+    Path(backup + ".pending.json").write_text(json.dumps(change))
+    data = {"segments": [{"id": 1}]}
+    manifest = tmp_path / "manifest"
+    manifest.write_text(json.dumps(data))
+    with monkeypatch.context() as m:
+        def interrupted(*args, **kwargs):
+            raise OSError("interrupted")
+        m.setattr(jumpcut, "write_json", interrupted)
+        with pytest.raises(OSError):
+            jumpcut.finish_change(data["segments"][0], data, manifest, clip, backup)
+    data = json.loads(manifest.read_text())
+    jumpcut.finish_change(data["segments"][0], data, manifest, clip, backup)
+    assert Path(clip).read_bytes() == b"new" and Path(backup).read_bytes() == b"uncut"
+    assert json.loads(manifest.read_text())["segments"][0]["keep"] == [[0, 1]]
+
+
+def test_short_retained_captions_keep_exact_edges(tmp_path):
+    words = [{"i": i, "text": " a", "start": a, "end": b}
+             for i, (a, b) in enumerate([(1, 1.03), (1.03, 1.08), (1.08, 1.11)])]
+    seg = {"id": 1, "start": 0, "end": 2, "keep": [[1, 1.11]]}
+    caps = run_apply(tmp_path, words, seg)
+    assert [(c["startMs"], c["endMs"]) for c in caps] == [(0, 30), (30, 80), (80, 110)]
+    assert retime(1.11, seg["keep"])[1] is False
+
+
+def test_broll_requires_surviving_speech_in_segment_order(tmp_path):
+    (tmp_path / "still.png").touch()
+    seg = {"id": 1, "start": 10, "end": 20, "keep": [[0, 1], [4, 10]]}
+    words = {i: {"i": i, "start": t, "end": t+0.3} for i, t in enumerate([2, 11.2, 12, 15])}
+    for first, last, problem in [(0, 0, "outside"), (3, 2, "reversed"), (1, 2, "no surviving")]:
+        entry, error = broll.resolve_item({"file": "still.png", "from_word": first, "to_word": last},
+                                          seg, words, str(tmp_path))
+        assert entry is None and problem in error
+
+
+def test_missing_or_quiet_observations_cannot_confirm_a_switch():
+    times, scores = activity([(2, 4, 0.2), (0.3, 0.2, 4), (3, 0.2, 4), (0.3, 0.2, 4)])
+    gate = [not 2.3 <= t < 5.3 for t in times]
+    assert active_speaker.plan_switches(times, scores, audible=gate)[0] == [(0, 0)]
+    for a, b in [(0.001, 0), (None, 4)]:
+        assert active_speaker.plan_switches(*activity([(3, a, b)]))[1] == 0
+
+
+def test_audio_gate_detects_quiet_windows_and_absent_audio(tmp_path):
+    src = tmp_path / "sound.wav"
+    ffmpeg(src, "-f", "lavfi", "-i", "sine=d=1", "-af", "adelay=1000")
+    assert active_speaker.audio_gate(str(src), [0, 0.5, 1.1, 1.5]) == [False, False, True, True]
+    assert active_speaker.audio_gate(str(tmp_path / "missing"), [0]) is None
+
+
+def test_face_track_resets_across_shots_and_long_gaps(monkeypatch):
+    import facedet
+    import numpy as np
+    frames = [(i/2, np.full((32, 32, 3), color, np.uint8))
+              for i, color in enumerate([0]*4 + [255]*4 + [250]*4 + [245]*4)]
+    class Detector:
+        def detect(self, frame):
+            return {0: [face(0.2)], 255: [face(0.8)], 250: [], 245: [face(0.3)]}[int(frame[0, 0, 0])]
+    monkeypatch.setattr(facedet, "FaceDetector", Detector)
+    monkeypatch.setattr(compute_reframe, "stream_frames", lambda *args: iter(frames))
+    result = compute_reframe.reframe_faces("fixture", 1920, 1080, 8, "podcast")
+    assert result["shots"] == 3 and result["layout"] == "fill" and result["crop_mode"] == "cut"
+    left, right, back = result["crop_keyframes"]
+    assert left["x"] < right["x"] > back["x"] and right["t"] == 2 and back["t"] == 6
+
+
+def test_cursor_tracks_arrival_and_stays_there(monkeypatch):
+    import numpy as np
+    frames = []
+    for i, x in enumerate([100, 180, 180, 180]):
+        frame = np.zeros((100, 200), dtype=np.uint8)
+        frame[30:40, x:x+10] = 255
+        frames.append((i/2, frame))
+    monkeypatch.setattr(compute_reframe, "stream_frames", lambda *args, **kwargs: iter(frames))
+    positions = compute_reframe.detect_cursor_positions("fixture")
+    assert all(p["x_norm"] > 0.9 for p in positions[1:]) and len(positions) == 4
+
+
+def test_portrait_screen_keeps_full_image_and_invalid_zoom_fails(tmp_path, monkeypatch):
+    (tmp_path / "clip_01.mp4").touch()
+    output = tmp_path / "output"
+    argv = ["reframe", "--clips-dir", str(tmp_path), "--output", str(output), "--content-type", "screen"]
+    monkeypatch.setattr(compute_reframe, "video_info", lambda _: {"width": 1080, "height": 2400,
+                                                                  "fps": 30, "duration": 1})
+    monkeypatch.setattr(sys, "argv", argv)
+    compute_reframe.main()
+    entry = json.loads(output.read_text())["clips"]["clip_01.mp4"]
+    assert entry["layout"] == "framed" and entry["crop"] == {"x": 0, "y": 0, "w": 1080, "h": 2400}
+    for zoom in ("0", "nan"):
+        monkeypatch.setattr(sys, "argv", [*argv, "--zoom", zoom])
+        with pytest.raises(SystemExit):
+            compute_reframe.main()
+
+
+def test_one_crowd_frame_is_not_a_podcast(monkeypatch):
+    import facedet
+    class Detector:
+        def detect(self, count):
+            return [face(0.5)] * count
+    monkeypatch.setattr(facedet, "FaceDetector", Detector)
+    stats = detect_content.face_stats(enumerate([1]*15 + [15]))
+    assert stats["multi_face_fraction"] == 1/16 and detect_content.classify(stats)[0] == "talking-head"
+
+
+def render_caption_fixture(tmp_path, seg, captions_data):
+    remotion = Path(__file__).resolve().parents[1] / "remotion"
+    if not (remotion / "node_modules" / "@remotion" / "renderer").is_dir():
+        pytest.skip("install Remotion dependencies to run renderer regression tests")
+    clip = tmp_path / "clip_01.mp4"
+    ffmpeg(clip, "-f", "lavfi", "-i", "color=black:s=90x160:r=10:d=1.5",
+           "-f", "lavfi", "-i", "anullsrc=d=1.5", "-c:v", "libx264", "-c:a", "aac")
+    reframe = {"source_resolution": "90x160", "layout": "fill", "fps": 10,
+               "crop": {"x": 0, "y": 0, "w": 90, "h": 160}}
+    for name, value in [("segments", {"segments": [seg]}), ("captions", captions_data),
+                        ("reframe", {"clips": {clip.name: reframe}})]:
+        (tmp_path / name).write_text(json.dumps(value))
+    return subprocess.run(["node", str(remotion / "render.mjs"), "--segments", str(tmp_path / "segments"),
+                           "--reframe", str(tmp_path / "reframe"), "--captions", str(tmp_path / "captions"),
+                           "--clips-dir", str(tmp_path), "--output-dir", str(tmp_path),
+                           "--no-hook", "--no-progress-bar", "--fps", "10", "--concurrency", "1"],
+                          cwd=remotion, capture_output=True, text=True)
+
+
+def test_rendered_polish_word_fits_safe_width_and_disappears_in_pause(tmp_path):
+    import numpy as np
+    data = {"by_segment": {"1": [{"text": " PÓŁNOCNOATŁANTYCKIEGO", "startMs": 0, "endMs": 380},
+                                 {"text": " Dwa", "startMs": 1100, "endMs": 1400}]}}
+    result = render_caption_fixture(tmp_path, {"id": 1, "start": 0, "end": 1.5}, data)
+    assert result.returncode == 0, result.stdout + result.stderr
+    def ink(time):
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(time), "-i",
+                                       str(tmp_path / "short_01.mp4"), "-frames:v", "1",
+                                       "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        return np.where(np.frombuffer(raw, np.uint8).reshape(1920, 1080) > 85)[1]
+    glyphs = ink(0.2)
+    assert 80 <= glyphs.min() < glyphs.max() < 970
+    assert glyphs.max() - glyphs.min() > 600
+    assert not ink(0.8).size
+
+
+def test_flat_captions_with_cuts_fail_before_render(tmp_path):
+    seg = {"id": 1, "start": 0, "end": 3, "keep": [[0, 0.5], [2, 3]]}
+    result = render_caption_fixture(tmp_path, seg, {"captions": []})
+    assert result.returncode and "captions.py apply" in result.stdout
+
+
+def test_unspaced_tokens_respect_page_window():
+    remotion = Path(__file__).resolve().parents[1] / "remotion"
+    if not shutil.which("bun") or not (remotion / "node_modules" / "remotion").is_dir():
+        pytest.skip("install Bun and Remotion to exercise caption paging")
+    code = """
+        import {captionPages} from './src/hooks/useCaptionPages';
+        const words = ['日', '本', '語'].map((text, i) => ({text, startMs:i*500,endMs:i*500+420}));
+        console.log(JSON.stringify(captionPages(words, 800).map(p => p.text)));
+    """
+    pages = json.loads(subprocess.check_output(["bun", "-e", code], cwd=remotion, text=True))
+    assert pages == ["日本", "語"]
+
+
+def test_separate_face_observations_do_not_create_a_split(monkeypatch):
+    frames = [(i/2, [face(0.2 if i % 2 else 0.8)]) for i in range(20)]
+    monkeypatch.setattr(compute_reframe, "detect_face_shots", lambda _: [frames])
+    result = compute_reframe.reframe_faces("fixture", 1920, 1080, 10, "podcast", "split")
+    assert result["layout"] == "fill" and "panels" not in result
+
+
+def test_cut_preflights_later_input_before_touching_first(tmp_path, monkeypatch):
+    src = tmp_path / "clip_01.mp4"
+    ffmpeg(src, "-f", "lavfi", "-i", "color=s=64x64:r=10:d=3", "-f", "lavfi", "-i",
+           "sine=d=3", "-c:v", "libx264", "-c:a", "aac")
+    original = src.read_bytes()
+    data = {"segments": [{"id": i, "start": 0, "end": 3} for i in (1, 2)]}
+    manifest = tmp_path / "segments"
+    manifest.write_text(json.dumps(data))
+    transcript = tmp_path / "words"
+    transcript.write_text(json.dumps({"language": "en", "words": [
+        {"i": 0, "start": 1, "end": 2, "text": "um"}]}))
+    monkeypatch.setattr(sys, "argv", ["jumpcut", "--segments", str(manifest), "--transcript",
+                                     str(transcript), "--clips-dir", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        jumpcut.main()
+    assert json.loads(manifest.read_text()) == data and src.read_bytes() == original
+    assert not (tmp_path / "uncut").exists()

@@ -33,7 +33,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shorts_common import fail, grab_frames, read_json, retime, video_info, write_json  # noqa: E402
+from shorts_common import fail, grab_frames, read_json, retime_span, video_info, write_json  # noqa: E402
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
@@ -119,17 +119,28 @@ def resolve_item(item, seg, words_by_index, directory):
     clip_length = seg.get("render_duration") or (seg["end"] - seg["start"])
     keep = seg.get("keep")
 
-    def to_clip_time(source_seconds):
-        local = source_seconds - seg["start"]
-        return retime(local, keep)[0] if keep else local
-
     if "from_word" in item:
-        first = words_by_index.get(int(item["from_word"]))
-        last = words_by_index.get(int(item.get("to_word", item["from_word"])))
-        if not first or not last:
+        first = int(item["from_word"])
+        last = int(item.get("to_word", first))
+        if first not in words_by_index or last not in words_by_index:
             return None, f"word index outside the transcript: {item}"
-        start = to_clip_time(first["start"]) - LEAD
-        end = to_clip_time(last["end"])
+        if first > last:
+            return None, f"word anchors are reversed: {item}"
+        if first < seg.get("word_start", first) or last > seg.get("word_end", last):
+            return None, f"word anchor outside the segment: {item}"
+        if words_by_index[first]["start"] < seg["start"] or words_by_index[last]["end"] > seg["end"]:
+            return None, f"word anchor outside the segment: {item}"
+        retained = []
+        for index in range(first, last + 1):
+            word = words_by_index.get(index)
+            if word:
+                span = retime_span(word["start"] - seg["start"], word["end"] - seg["start"],
+                                   keep if keep is not None else [[0, clip_length]])
+                if span:
+                    retained.append(span)
+        if not retained:
+            return None, f"word anchor has no surviving speech: {item}"
+        start, end = retained[0][0] - LEAD, retained[-1][1]
     elif "start" in item:
         start = float(item["start"])
         end = start + float(item.get("duration", 3.0))

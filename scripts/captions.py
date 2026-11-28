@@ -32,41 +32,26 @@ Output times are clip-local milliseconds.
 import argparse
 import json
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shorts_common import fail, read_json, retime_span, write_json  # noqa: E402
+from shorts_common import WordEdits, fail, read_json, retime_span, segment_words, write_json  # noqa: E402
 
-# Only unambiguous hesitation sounds are removed automatically. Context-dependent
-# fillers ("like", "you know", "right") are left for Claude to judge.
-AUTO_FILLERS = {"um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "mm", "mhm", "ah"}
 LOW_CONFIDENCE = 0.5
-
-
-def normalise(text):
-    return re.sub(r"[^\w']+", "", text.lower())
-
-
-def segment_words(words, seg):
-    """Words that belong to a segment (by index if snapped, else by time)."""
-    if "word_start" in seg and "word_end" in seg:
-        return [w for w in words if seg["word_start"] <= w["i"] <= seg["word_end"]]
-    return [w for w in words
-            if w["start"] >= seg["start"] - 0.05 and w["end"] <= seg["end"] + 0.05]
 
 
 def load(segments_path, transcript_path):
     segments = read_json(segments_path)["segments"]
     transcript = read_json(transcript_path)
     words = transcript.get("words")
-    if not words:
+    if words is None:
         fail("Transcript has no words[] — re-run transcribe.py")
-    return segments, words
+    return segments, words, transcript.get("language")
 
 
 def cmd_dump(args):
-    segments, words = load(args.segments, args.transcript)
+    segments, words, language = load(args.segments, args.transcript)
+    decisions = WordEdits({}, language)
     lines = [
         "# Caption words per segment. Columns: index | start(s) | word",
         "# '?' marks low-confidence words (likely mis-heard: check names, jargon, numbers).",
@@ -81,7 +66,7 @@ def cmd_dump(args):
         lines.append("")
         for w in seg_words:
             flag = " "
-            if normalise(w["text"]) in AUTO_FILLERS:
+            if decisions.resolve(w)[1] == "filler":
                 flag = "~"
             elif w.get("prob", 1.0) < LOW_CONFIDENCE:
                 flag = "?"
@@ -100,15 +85,15 @@ def cmd_dump(args):
 
 
 def cmd_apply(args):
-    segments, words = load(args.segments, args.transcript)
+    segments, words, language = load(args.segments, args.transcript)
     edits = read_json(args.edits) if args.edits else {}
 
     by_segment, report = {}, []
     for seg in segments:
         seg_id = str(seg.get("id"))
         seg_edits = edits.get(seg_id, {})
-        delete = {int(i) for i in seg_edits.get("delete", [])}
-        replace = {int(k): v for k, v in seg_edits.get("replace", {}).items()}
+        decisions = WordEdits(seg_edits, language)
+        delete, replace = decisions.delete, decisions.replace
         emphasis = {int(i) for i in seg_edits.get("emphasis", [])}
 
         seg_words = segment_words(words, seg)
@@ -120,16 +105,9 @@ def cmd_apply(args):
         keep = seg.get("keep")
         captions, auto_removed, cut_out = [], 0, 0
         for w in seg_words:
-            if w["i"] in delete:
-                continue
-            text = w["text"]
-            if w["i"] in replace:
-                new_text = str(replace[w["i"]]).strip()
-                if not new_text:
-                    continue
-                text = (" " if text.startswith(" ") else "") + new_text
-            elif not args.keep_fillers and normalise(text) in AUTO_FILLERS:
-                auto_removed += 1
+            text, action = decisions.resolve(w, args.keep_fillers)
+            if text is None:
+                auto_removed += action == "filler"
                 continue
 
             cap_start = max(0.0, w["start"] * 1000.0 - start_ms)
@@ -142,7 +120,7 @@ def cmd_apply(args):
                     cut_out += 1
                     continue
                 cap_start = span[0] * 1000.0
-                cap_end = max(span[1] * 1000.0, cap_start + 80.0)
+                cap_end = span[1] * 1000.0
             if cap_end <= cap_start:
                 continue
             caption = {"text": text, "startMs": round(cap_start), "endMs": round(cap_end)}
@@ -154,7 +132,7 @@ def cmd_apply(args):
         entry = {
             "id": seg.get("id"),
             "words": len(captions),
-            "deleted": len(delete & valid),
+            "deleted": len((delete - set(replace)) & valid),
             "replaced": len(set(replace) & valid),
             "emphasised": len(emphasis & valid),
             "auto_fillers_removed": auto_removed,

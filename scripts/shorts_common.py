@@ -1,6 +1,7 @@
 """Shared helpers for the shorts pipeline scripts (ffprobe, frame grabs, JSON I/O)."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -154,6 +155,39 @@ def stream_frames(path, fps, max_width=960, gray=False):
         proc.wait()
 
 
+def segment_words(words, seg):
+    """Words that belong to a segment (by index if snapped, else by time)."""
+    if "word_start" in seg and "word_end" in seg:
+        return [w for w in words if seg["word_start"] <= w["i"] <= seg["word_end"]]
+    return [w for w in words
+            if w["start"] >= seg["start"] and w["end"] <= seg["end"]]
+
+
+class WordEdits:
+    """Resolve one transcript word identically for captions and audio cuts."""
+
+    HESITATIONS = {"en": {"um", "umm", "uh", "uhh", "uhm", "erm"},
+                   "pl": {"yyy", "yyyy", "eee", "eeee"}}
+
+    def __init__(self, edits, language):
+        self.delete = {int(i) for i in edits.get("delete", [])}
+        self.replace = {int(i): str(text).strip() for i, text in edits.get("replace", {}).items()}
+        self.fillers = self.HESITATIONS.get(language, set())
+
+    def resolve(self, word, keep_fillers=False):
+        index, text = word["i"], word["text"]
+        if index in self.replace:
+            new = self.replace[index]
+            if new and text.startswith(" "):
+                new = " " + new
+            return new or None, "replace"
+        if index in self.delete:
+            return None, "delete"
+        if not keep_fillers and re.sub(r"[^\w']+", "", text.casefold()) in self.fillers:
+            return None, "filler"
+        return text, "keep"
+
+
 def retime(t, keep):
     """Map a clip-local time to the timeline after jump cuts.
 
@@ -165,32 +199,27 @@ def retime(t, keep):
     for start, end in keep:
         if t < start:
             return offset, False
-        if t <= end:
+        if t < end:
             return offset + (t - start), True
         offset += end - start
     return offset, False
 
 
-def retime_span(start, end, keep, min_overlap=0.04):
+def retime_span(start, end, keep):
     """Map an interval onto the timeline after jump cuts.
 
     Returns (new_start, new_end) covering the part of [start, end] that
-    survives, or None if less than `min_overlap` seconds of it is kept. Judging
-    by overlap (not by the midpoint) matters because Whisper often stretches a
-    word's end across the pause that follows it: the word is still spoken even
-    though most of its nominal interval was cut.
+    survives, or None if the entire interval was cut.
     """
     offset = 0.0
     new_start = new_end = None
-    overlap = 0.0
     for k_start, k_end in keep:
         lo, hi = max(start, k_start), min(end, k_end)
         if hi > lo:
             if new_start is None:
                 new_start = offset + (lo - k_start)
             new_end = offset + (hi - k_start)
-            overlap += hi - lo
         offset += k_end - k_start
-    if new_start is None or overlap < min_overlap:
+    if new_start is None:
         return None
     return new_start, new_end

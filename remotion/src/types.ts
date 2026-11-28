@@ -13,8 +13,8 @@ export type Caption = z.infer<typeof CaptionSchema>;
 export const CropSchema = z.object({
   x: z.number(),
   y: z.number(),
-  w: z.number(),
-  h: z.number(),
+  w: z.number().finite().positive(),
+  h: z.number().finite().positive(),
 });
 
 export type Crop = z.infer<typeof CropSchema>;

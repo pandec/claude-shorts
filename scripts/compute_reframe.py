@@ -34,7 +34,9 @@ Output (reframe.json):
 import argparse
 import glob
 import json
+import math
 import os
+import statistics
 import sys
 import time
 
@@ -46,7 +48,7 @@ PANEL_ASPECT = 1080 / 960  # each half of a stacked split-screen
 
 
 def even(value):
-    return int(value) // 2 * 2
+    return max(1, int(value) // 2 * 2)
 
 
 def clamp(value, low, high):
@@ -55,12 +57,30 @@ def clamp(value, low, high):
 
 # --- Faces -------------------------------------------------------------------
 
-def detect_face_frames(clip_path):
-    """Return [(t, [faces])] sampled across the clip."""
+def detect_face_shots(clip_path):
+    """Split samples on a hard scene change, a lone face jump or a long detection gap."""
+    import cv2
     from facedet import FaceDetector
 
     detector = FaceDetector()
-    return [(t, detector.detect(frame)) for t, frame in stream_frames(clip_path, FACE_SAMPLE_FPS)]
+    shots = []
+    previous_image = None
+    previous_faces = []
+    last_seen = None
+    for t, frame in stream_frames(clip_path, FACE_SAMPLE_FPS):
+        thumb = cv2.resize(frame, (32, 18), interpolation=cv2.INTER_AREA)
+        faces = detector.detect(frame)
+        scene_cut = previous_image is not None and cv2.absdiff(previous_image, thumb).mean() > 40
+        face_jump = (len(faces) == len(previous_faces) == 1
+                     and abs(faces[0]["cx"] - previous_faces[0]["cx"]) > 0.25)
+        gap = faces and last_seen is not None and t - last_seen >= 2
+        if not shots or scene_cut or face_jump or gap:
+            shots.append([])
+        shots[-1].append((t, faces))
+        if faces:
+            last_seen = t
+        previous_image, previous_faces = thumb, faces
+    return shots
 
 
 def cluster_speakers(face_frames, merge_distance=0.12):
@@ -173,6 +193,17 @@ def follow_speaker(speaker, src_w, src_h, duration):
     return static, keyframes
 
 
+def follow_visible(frames, speakers, src_w, src_h, duration):
+    """Follow the main track, picking a visible face whenever that track is absent."""
+    tracked = dict(speakers[0]["samples"]) if speakers else {}
+    samples = [(t, tracked.get(t, faces[0]["cx"])) for t, faces in frames if faces]
+    if not samples:
+        w, h = full_height_crop(src_w, src_h)
+        return {"x": (src_w - w) // 2, "y": (src_h - h) // 2, "w": w, "h": h}, []
+    subject = {"samples": samples, "cx": statistics.median(x for _, x in samples)}
+    return follow_speaker(subject, src_w, src_h, duration)
+
+
 def split_panels(left, right, src_w, src_h):
     """One crop per speaker for a stacked split-screen (top = left speaker)."""
     separation = (right["cx"] - left["cx"]) * src_w
@@ -201,7 +232,8 @@ def switch_speakers(clip_path, left, right, src_w, src_h):
     import active_speaker
 
     times, scores = active_speaker.mouth_activity(clip_path, [left["cx"], right["cx"]])
-    switches, confidence = active_speaker.plan_switches(times, scores)
+    switches, confidence = active_speaker.plan_switches(
+        times, scores, audible=active_speaker.audio_gate(clip_path, times))
     if confidence < 0.45:
         return None, confidence
 
@@ -224,19 +256,35 @@ def switch_speakers(clip_path, left, right, src_w, src_h):
 
 def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layout="auto"):
     """Reframe talking-head / podcast clips. Returns a dict of entry fields."""
-    face_frames = detect_face_frames(clip_path)
-    speakers = cluster_speakers(face_frames)
+    shots = detect_face_shots(clip_path)
+    face_frames = [sample for shot in shots for sample in shot]
     crop_w, crop_h = full_height_crop(src_w, src_h)
-    info = {"faces_detected": sum(1 for _, f in face_frames if f), "speakers": len(speakers)}
+    faces_detected = sum(1 for _, faces in face_frames if faces)
+    # A camera cut invalidates both seat identity and interpolation. Choose the
+    # visible subject again within each shot and hold its last crop at the join.
+    if len(shots) > 1:
+        keys = []
+        speaker_count = 0
+        for shot in shots:
+            start = shot[0][0]
+            local = [(t - start, faces) for t, faces in shot]
+            speakers = cluster_speakers(local)
+            speaker_count = max(speaker_count, len(speakers))
+            crop, track = follow_visible(local, speakers, src_w, src_h, local[-1][0])
+            track = track or [{"t": 0, "x": crop["x"]}]
+            keys.extend({"t": round(start + k["t"], 3), "x": k["x"]} for k in track)
+        return {"strategy": "face-track", "layout": "fill", "crop_mode": "cut",
+                "crop": {"x": keys[0]["x"], "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h},
+                "crop_keyframes": keys, "faces_detected": faces_detected,
+                "speakers": speaker_count, "shots": len(shots)}
 
-    if not speakers:
-        crop = {"x": (src_w - crop_w) // 2, "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h}
-        return {"strategy": "center", "layout": "fill", "crop": crop, **info}
-
-    main = speakers[0]
+    speakers = cluster_speakers(face_frames)
+    info = {"faces_detected": faces_detected, "speakers": len(speakers)}
     if content_type == "podcast" and len(speakers) >= 2:
         left, right = sorted(speakers[:2], key=lambda s: s["cx"])
-        if left["presence"] >= 0.4 and right["presence"] >= 0.4:
+        left_times = {t for t, _ in left["samples"]}
+        together = sum(t in left_times for t, _ in right["samples"]) / len(face_frames)
+        if together >= 0.5:
             span = (right["cx"] - left["cx"]) * src_w + (left["w"] + right["w"]) / 2 * src_w
             if span <= crop_w * 0.85:
                 middle = (left["cx"] + right["cx"]) / 2
@@ -255,8 +303,9 @@ def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layou
                 return {"strategy": "split-speakers", "layout": "split",
                         "crop": panels[0]["crop"], "panels": panels, **info}
 
-    crop, keyframes = follow_speaker(main, src_w, src_h, duration)
-    entry = {"strategy": "face-track", "layout": "fill", "crop": crop, **info}
+    crop, keyframes = follow_visible(face_frames, speakers, src_w, src_h, duration)
+    entry = {"strategy": "face-track" if faces_detected else "center", "layout": "fill",
+             "crop": crop, **info}
     if keyframes:
         entry["crop_keyframes"] = keyframes
     return entry
@@ -274,33 +323,51 @@ def detect_cursor_positions(clip_path, sample_interval=0.5):
     import cv2
 
     positions = []
-    last_x = 0.5
     prev = None
+    cursor_box = None
+
+    def contrast(frame, box):
+        x, y, w, h = box
+        patch = frame[y:y+h, x:x+w]
+        border = frame[max(0, y-2):y+h+2, max(0, x-2):x+w+2]
+        return abs(float(patch.mean()) - (float(border.sum()) - float(patch.sum())) /
+                   max(1, border.size - patch.size))
+
     for t, frame in stream_frames(clip_path, 1.0 / sample_interval, max_width=960, gray=True):
         if prev is not None:
             diff = cv2.absdiff(prev, frame)
             _, thresh = cv2.threshold(diff, 25, 255, cv2.THRESH_BINARY)
             contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             width = frame.shape[1]
-            candidates = []
+            candidates, departures = [], []
             for contour in contours:
                 area = cv2.contourArea(contour)
-                x, _, w, h = cv2.boundingRect(contour)
+                x, y, w, h = cv2.boundingRect(contour)
                 if 12 < area < 1250 and 0.2 < (w / max(h, 1)) < 5.0:
-                    candidates.append((x + w / 2) / width)
+                    box = (x, y, w, h)
+                    gain = contrast(frame, box) - contrast(prev, box)
+                    if gain > 20:
+                        candidates.append((gain, box))
+                    elif gain < -20:
+                        departures.append((-gain, box))
             if candidates:
-                last_x = min(candidates, key=lambda cx: abs(cx - last_x))
-            positions.append({"t": round(t, 2), "x_norm": round(last_x, 4)})
-        prev = frame.copy()
+                _, cursor_box = max(candidates)
+                if not positions:
+                    _, initial = max(departures) if departures else max(candidates)
+                    positions.append({"t": 0.0, "x_norm": (initial[0] + initial[2] / 2) / width})
+            if cursor_box is not None:
+                if contrast(frame, cursor_box) < 20:
+                    return []  # Lost the cursor. Preserve the full demonstration.
+                x, _, w, _ = cursor_box
+                positions.append({"t": round(t, 2), "x_norm": round((x + w / 2) / width, 4)})
+        prev = frame
 
-    if positions:
-        positions.insert(0, {"t": 0.0, "x_norm": positions[0]["x_norm"]})
     return positions
 
 
 def reframe_screen(clip_path, src_w, src_h, zoom, cursor_track):
     crop_h = even(src_h)
-    crop_w = min(even(src_w * zoom), even(src_w))
+    crop_w = even(src_w * min(zoom, 1))
     max_x = src_w - crop_w
     center = {"x": max_x // 2, "y": 0, "w": crop_w, "h": crop_h}
 
@@ -309,7 +376,8 @@ def reframe_screen(clip_path, src_w, src_h, zoom, cursor_track):
 
     positions = detect_cursor_positions(clip_path)
     if len(positions) < 2:
-        return {"strategy": "framed", "layout": "framed", "crop": center}
+        return {"strategy": "framed", "layout": "framed",
+                "crop": {"x": 0, "y": 0, "w": src_w, "h": src_h}}
 
     xs = smooth_series([p["x_norm"] * src_w for p in positions])
     keyframes = []
@@ -355,6 +423,8 @@ def main():
                              "can use different content types")
     args = parser.parse_args()
 
+    if not math.isfinite(args.zoom) or args.zoom <= 0:
+        fail("--zoom must be finite and greater than zero")
     if not os.path.isdir(args.clips_dir):
         fail(f"Clips directory not found: {args.clips_dir}")
     clips = sorted(glob.glob(os.path.join(args.clips_dir, "clip_*.mp4")))
@@ -379,8 +449,11 @@ def main():
             fail(f"Could not read video stream: {clip_path}")
         src_w, src_h = info["width"], info["height"]
 
-        if src_w / src_h <= 9 / 16 + 0.02:
-            # Already vertical: use the whole frame.
+        if args.content_type == "screen" and src_w / src_h < 9 / 16:
+            entry = {"strategy": "vertical-source", "layout": "framed",
+                     "crop": {"x": 0, "y": 0, "w": src_w, "h": src_h}}
+        elif src_w / src_h <= 9 / 16 + 0.02:
+            # Fit a portrait talking-head source to the canvas.
             crop_w, crop_h = full_height_crop(src_w, src_h)
             entry = {"strategy": "vertical-source", "layout": "fill",
                      "crop": {"x": (src_w - crop_w) // 2, "y": (src_h - crop_h) // 2,
@@ -414,7 +487,7 @@ def main():
                "clips_processed": len(results), "computation_time_sec": elapsed, "clips": {}}
     for name, data in results.items():
         item = {k: data[k] for k in ("strategy", "layout", "crop") if k in data}
-        for key in ("speakers", "faces_detected", "speaker_confidence", "speaker_cuts",
+        for key in ("speakers", "faces_detected", "shots", "speaker_confidence", "speaker_cuts",
                     "crop_mode", "note"):
             if key in data:
                 item[key] = data[key]

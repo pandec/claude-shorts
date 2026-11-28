@@ -47,6 +47,7 @@ def face_stats(frames):
         "max_size_pct": round(float(np.max(sizes)) if sizes else 0.0, 2),
         "center_bias": round(center_bias, 3),
         "frames_with_faces": sum(1 for c in counts if c > 0),
+        "multi_face_fraction": sum(c >= 2 for c in counts) / max(1, len(counts)),
         "total_frames": len(counts),
     }
 
@@ -62,7 +63,7 @@ def classify(stats):
         confidence = min(1.0, (1.0 - min(avg_count, 1.0)) * 0.5 + (1.0 - face_ratio) * 0.5)
         return "screen", round(confidence, 3)
 
-    if avg_count >= 1.8 and face_ratio > 0.7:
+    if stats["multi_face_fraction"] >= 0.5 and face_ratio > 0.7:
         confidence = min(1.0, (avg_count - 1.0) * 0.3 + face_ratio * 0.3 + 0.4)
         return "podcast", round(confidence, 3)
 

@@ -11,6 +11,7 @@ speaker only once they have clearly held the floor for a moment, and never cut
 again too soon.
 """
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,7 +38,7 @@ def mouth_activity(clip_path, speaker_xs, match_distance=0.15):
 
     speaker_xs: normalised x-centre of each speaker (from cluster_speakers).
     Returns (times, scores) where scores[i] is a list aligned with `times`
-    for speaker i (0.0 when the face was not found in that frame).
+    for speaker i (None when a patch or previous observation is missing).
     """
     import cv2
     import numpy as np
@@ -54,20 +55,28 @@ def mouth_activity(clip_path, speaker_xs, match_distance=0.15):
         faces = detector.detect(frame)
         times.append(t)
 
-        for idx, speaker_x in enumerate(speaker_xs):
-            candidates = [f for f in faces if abs(f["cx"] - speaker_x) < match_distance]
-            if not candidates:
+        matches = {}
+        used = set()
+        pairs = sorted((abs(face["cx"] - cx), idx, j) for idx, cx in enumerate(speaker_xs)
+                       for j, face in enumerate(faces))
+        for distance, idx, j in pairs:
+            if distance < match_distance and idx not in matches and j not in used:
+                matches[idx] = faces[j]
+                used.add(j)
+
+        for idx in range(len(speaker_xs)):
+            if idx not in matches:
                 previous[idx] = None
-                scores[idx].append(0.0)
+                scores[idx].append(None)
                 continue
-            face = min(candidates, key=lambda f: abs(f["cx"] - speaker_x))
+            face = matches[idx]
             mx, my, mw = face["mouth"]
             nx, ny = face["nose"]
             half = max(6.0, mw * width * 0.8)
             # The mouth opens downwards, so the patch extends further below.
             mouth = _patch(gray, mx * width, my * height, half, half * 0.6, half * 1.0)
             nose = _patch(gray, nx * width, ny * height - half * 0.6, half, half * 0.8, half * 0.8)
-            score = 0.0
+            score = None
             if mouth is not None and nose is not None and previous[idx] is not None:
                 prev_mouth, prev_nose = previous[idx]
                 mouth_motion = float(np.mean(np.abs(mouth - prev_mouth)))
@@ -78,18 +87,26 @@ def mouth_activity(clip_path, speaker_xs, match_distance=0.15):
     return times, scores
 
 
-def _smooth(values, window):
-    if window <= 1 or not values:
-        return list(values)
-    half = window // 2
-    out = []
-    for i in range(len(values)):
-        chunk = values[max(0, i - half):i + half + 1]
-        out.append(sum(chunk) / len(chunk))
-    return out
+def audio_gate(clip_path, times):
+    """Clip-relative RMS gate. Silence rejects a switch; missing audio leaves visual scoring on."""
+    import numpy as np
+
+    result = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", clip_path, "-map", "0:a:0",
+         "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1", "-ar", "8000",
+         "-f", "f32le", "-"], capture_output=True)
+    if result.returncode or not result.stdout:
+        return None
+    pcm = np.frombuffer(result.stdout, dtype="<f4")
+    energy = []
+    for t in times:
+        block = pcm[round(t * 8000):round((t + 1 / SAMPLE_FPS) * 8000)]
+        energy.append(float(np.sqrt(np.mean(block ** 2))) if len(block) else 0.0)
+    threshold = max(0.0001, float(np.percentile(energy, 90)) * 0.06) if energy else 0
+    return [e > threshold for e in energy]
 
 
-def plan_switches(times, scores, min_hold=1.5, confirm=0.4, lead=1.3):
+def plan_switches(times, scores, min_hold=1.5, confirm=0.4, lead=1.3, audible=None):
     """Decide which speaker is on screen over time.
 
     Returns (switches, confidence):
@@ -99,16 +116,14 @@ def plan_switches(times, scores, min_hold=1.5, confirm=0.4, lead=1.3):
     if not times or len(scores) < 2:
         return [(0.0, 0)], 0.0
 
-    step = times[1] - times[0] if len(times) > 1 else 1.0 / SAMPLE_FPS
-    window = max(1, int(round(0.8 / step)) | 1)
-    a, b = _smooth(scores[0], window), _smooth(scores[1], window)
-
-    peak = sorted(max(x, y) for x, y in zip(a, b))
-    floor = peak[len(peak) // 2] * 0.35 if peak else 0.0  # ignore near-silent stretches
+    a, b = scores[:2]
+    peaks = sorted(max(x, y) for x, y in zip(a, b) if x is not None and y is not None)
+    floor = max(0.5, peaks[len(peaks) // 2] * 0.35) if peaks else 0.5
 
     leaders = []
-    for x, y in zip(a, b):
-        if max(x, y) <= floor or max(x, y) <= 0:
+    for i, (x, y) in enumerate(zip(a, b)):
+        if (x is None or y is None or max(x, y) <= floor
+                or (audible is not None and not audible[i])):
             leaders.append(None)
         elif x >= y * lead:
             leaders.append(0)
@@ -120,16 +135,17 @@ def plan_switches(times, scores, min_hold=1.5, confirm=0.4, lead=1.3):
     decisive = [leader for leader in leaders if leader is not None]
     confidence = len(decisive) / len(leaders)
     if not decisive:
-        return [(0.0, 0 if sum(a) >= sum(b) else 1)], 0.0
+        return [(0.0, 0)], 0.0
 
     current = decisive[0]
     switches = [(0.0, current)]
     last_switch = 0.0
     challenger_since = None
-    for t, leader in zip(times, leaders):
+    for i, (t, leader) in enumerate(zip(times, leaders)):
+        if i and t - times[i - 1] > 1.5 / SAMPLE_FPS:
+            challenger_since = None
         if leader is None or leader == current:
-            if leader == current:
-                challenger_since = None
+            challenger_since = None
             continue
         if challenger_since is None:
             challenger_since = t

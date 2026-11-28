@@ -29,6 +29,7 @@ interface CroppedVideoProps {
   height: number;
   top: number;
   muted: boolean;
+  left?: number;
 }
 
 /**
@@ -44,6 +45,7 @@ const CroppedVideo: React.FC<CroppedVideoProps> = ({
   height,
   top,
   muted,
+  left = 0,
 }) => {
   const scale = Math.max(width / crop.w, height / crop.h);
   // Centre the crop if it is slightly larger than the window after scaling.
@@ -51,7 +53,7 @@ const CroppedVideo: React.FC<CroppedVideoProps> = ({
   const offsetY = (crop.h * scale - height) / 2;
 
   return (
-    <div style={{ position: "absolute", top, left: 0, width, height, overflow: "hidden" }}>
+    <div style={{ position: "absolute", top, left, width, height, overflow: "hidden" }}>
       <OffthreadVideo
         src={clipSrc}
         muted={muted}
@@ -91,6 +93,11 @@ export const VideoFrame: React.FC<VideoFrameProps> = ({
   const { fps } = useVideoConfig();
 
   if (!clipSrc) return null;
+
+  const crops = [crop, ...(panels ?? []).map((p) => p.crop)];
+  if (crops.some((c) => !Number.isFinite(c.w) || !Number.isFinite(c.h) || c.w <= 0 || c.h <= 0)) {
+    throw new Error("Reframe crop width and height must be finite and positive");
+  }
 
   const common = { clipSrc, sourceWidth, sourceHeight };
   const now = frame / fps;
@@ -144,6 +151,7 @@ export const VideoFrame: React.FC<VideoFrameProps> = ({
 
   if (layout === "framed") {
     const insetHeight = Math.min(Math.round((crop.h * WIDTH) / crop.w), HEIGHT - FRAMED_TOP);
+    const insetWidth = Math.min(WIDTH, insetHeight * crop.w / crop.h);
     const cover = Math.max(WIDTH / sourceWidth, HEIGHT / sourceHeight) * 1.15;
     return (
       <AbsoluteFill>
@@ -162,7 +170,7 @@ export const VideoFrame: React.FC<VideoFrameProps> = ({
             }}
           />
         )}
-        <CroppedVideo {...common} crop={activeCrop} width={WIDTH} height={insetHeight} top={FRAMED_TOP} muted={false} />
+        <CroppedVideo {...common} crop={activeCrop} width={insetWidth} left={(WIDTH - insetWidth) / 2} height={insetHeight} top={FRAMED_TOP} muted={false} />
       </AbsoluteFill>
     );
   }

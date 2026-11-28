@@ -1,7 +1,36 @@
 import { Composition } from "remotion";
 import { ShortVideo } from "./ShortVideo";
+import { ComposeVideo } from "./compose/ComposeVideo";
+import { ComposeVideoPropsSchema, type ComposeVideoProps } from "./compose/types";
 import { HEIGHT, WIDTH } from "./styles/layout";
 import { ShortVideoPropsSchema } from "./types";
+
+/** Studio placeholder; real props come from compose_storyboard.py prepare. */
+const composeDefaults: ComposeVideoProps = {
+  version: 1,
+  id: 1,
+  name: "Placeholder",
+  lang: "pl",
+  fps: 30,
+  durationInFrames: 90,
+  progressBar: true,
+  assetBase: "",
+  theme: {
+    name: "Placeholder",
+    colors: { background: "#101114", surface: "#1c1e24", text: "#f4f4f1", muted: "#a8abb4", accent: "#ffb000", accent_text: "#101114" },
+    fonts: {
+      heading: { family: "", faces: [], weight: 700, stretch: "100%", uppercase: false, letter_spacing: 0, line_height: 1.05 },
+      body: { family: "", faces: [], weight: 400, stretch: "100%", uppercase: false, letter_spacing: 0, line_height: 1.3 },
+    },
+    logo: null,
+    background: "glow",
+    radius: 28,
+  },
+  scenes: [{
+    type: "title", title: "Zażółć *gęślą* jaźń", duration: 3,
+    transition: { type: "none", duration: 0, frames: 0 }, from: 0, length: 90, frames: 90,
+  }],
+};
 
 export const Root: React.FC = () => {
   return (
@@ -44,6 +73,22 @@ export const Root: React.FC = () => {
             height: HEIGHT,
           };
         }}
+      />
+      <Composition
+        id="ComposeVideo"
+        component={ComposeVideo}
+        width={WIDTH}
+        height={HEIGHT}
+        fps={30}
+        durationInFrames={90}
+        schema={ComposeVideoPropsSchema}
+        defaultProps={composeDefaults}
+        calculateMetadata={({ props }) => ({
+          durationInFrames: props.durationInFrames,
+          fps: props.fps,
+          width: WIDTH,
+          height: HEIGHT,
+        })}
       />
     </>
   );

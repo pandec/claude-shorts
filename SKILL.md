@@ -4,10 +4,11 @@ description: >
   Interactive longform-to-shortform video creator. Turns a long video (file or URL)
   into vertical 9:16 shorts: transcribes with faster-whisper, Claude picks and scores
   the best moments, the user approves, then Remotion renders animated captions and
-  FFmpeg exports for YouTube Shorts, TikTok and Instagram Reels. Use when the user says
+  FFmpeg exports for YouTube Shorts, TikTok and Instagram Reels. Compose mode makes
+  motion-graphics reels from a written brief, with no source video. Use when the user says
   "shorts", "short clips", "shortform", "extract clips", "tiktok from video",
-  "reels from video", "vertical clips", or "create shorts".
-argument-hint: "<video file or URL>"
+  "reels from video", "vertical clips", "create shorts", or asks for reels from a brief.
+argument-hint: "<video file or URL, or a reel brief>"
 # Pre-approved for the invoking turn: the skill's own scripts and its work,
 # output and profile directories. Anything else (including yt-dlp run directly
 # or a command a hostile file name smuggles in) still asks for permission.
@@ -27,6 +28,7 @@ allowed-tools:
   - Bash(bash ${CLAUDE_SKILL_DIR}/scripts/export.sh *)
   - Bash(bash ${CLAUDE_SKILL_DIR}/scripts/validate.sh *)
   - Bash(node ${CLAUDE_SKILL_DIR}/remotion/render.mjs *)
+  - Bash(node ${CLAUDE_SKILL_DIR}/remotion/compose.mjs *)
 ---
 
 # shorts — Interactive Shortform Video Creator
@@ -39,6 +41,10 @@ should read) is what makes the result good.
 
 Input for this run: `$ARGUMENTS`
 (If empty, ask the user which video to use.)
+
+**Two modes.** A video file or URL runs the pipeline below. A brief, script or
+storyboard for a reel with no source video runs compose mode: read
+`ROOT/references/compose.md` and follow it instead of the pipeline.
 
 ## Paths and commands
 

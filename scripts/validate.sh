@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Post-export validation for shorts.
-# Usage: bash scripts/validate.sh --output-dir DIR [--max-duration SECONDS] [--report FILE]
-#   --report  also write the JSON to FILE (read by review_page.py)
+# Usage: bash scripts/validate.sh --output-dir DIR [--max-duration SECONDS] [--report FILE] [--allow-silent]
+#   --report        also write the JSON to FILE (read by review_page.py)
+#   --allow-silent  a silent audio track is a warning, not a failure (composed
+#                   reels without music; a track must still be present)
 # Output: JSON with pass/fail per file, issues[] (fail), warnings[] (check by
 # ear), loudness, and a summary.
 set -uo pipefail
@@ -14,6 +16,7 @@ source "$SCRIPT_DIR/lib.sh"
 
 OUTPUT_DIR=""
 REPORT=""
+ALLOW_SILENT="false"
 MIN_DURATION=3
 # 180 s is accepted by YouTube Shorts, Instagram Reels and TikTok alike.
 MAX_DURATION=180
@@ -23,12 +26,13 @@ while [[ $# -gt 0 ]]; do
         --output-dir) OUTPUT_DIR="$2"; shift 2 ;;
         --max-duration) MAX_DURATION="$2"; shift 2 ;;
         --report) REPORT="$2"; shift 2 ;;
+        --allow-silent) ALLOW_SILENT="true"; shift ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
 
 if [ -z "$OUTPUT_DIR" ]; then
-    jq -n '{pass:false, error:"Usage: validate.sh --output-dir DIR [--max-duration SECONDS]"}'; exit 1
+    jq -n '{pass:false, error:"Usage: validate.sh --output-dir DIR [--max-duration SECONDS] [--report FILE] [--allow-silent]"}'; exit 1
 fi
 if [ ! -d "$OUTPUT_DIR" ]; then
     jq -n --arg d "$OUTPUT_DIR" '{pass:false, error:("Output directory not found: " + $d)}'; exit 1
@@ -92,7 +96,11 @@ for file in "$OUTPUT_DIR"/short_*.mp4; do
             ISSUES+=("Audio loudness could not be measured")
             lufs=""; true_peak=""
         elif awk -v v="$lufs" 'BEGIN {exit !(v <= -60)}'; then
-            ISSUES+=("Audio appears silent (${lufs} LUFS)")
+            if [ "$ALLOW_SILENT" = "true" ]; then
+                WARNINGS+=("Audio is silent (${lufs} LUFS); allowed by --allow-silent")
+            else
+                ISSUES+=("Audio appears silent (${lufs} LUFS)")
+            fi
         else
             if awk -v v="$lufs" -v t="$TARGET_LUFS" -v tol="$LUFS_TOLERANCE" \
                 'BEGIN {d = v - t; exit !(d > tol || d < -tol)}'; then

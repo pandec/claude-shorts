@@ -16,7 +16,7 @@ export const TitleScene: React.FC<{ scene: SceneOf<"title"> }> = ({ scene }) => 
   const bar = useEnter(0);
   const sub = useEnter(8 + title.words * 2);
   return (
-    <SafeBox style={{ gap: 48 }}>
+    <SafeBox valign={scene.valign} style={{ gap: 48 }}>
       {kicker && (
         <div style={{ display: "flex", alignItems: "center", gap: 28, ...rise(bar, 24) }}>
           <div style={{ width: 72 * bar, height: 8, background: accent, flexShrink: 0 }} />
@@ -36,10 +36,10 @@ export const KineticScene: React.FC<{ scene: SceneOf<"kinetic"> }> = ({ scene })
   const fit = useFit();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const layout = fit(scene.text, "heading", { width: BOX.width, maxSize: 132, maxLines: 7 });
+  const layout = fit(scene.text, "heading", { width: BOX.width, maxSize: 132, maxLines: 7, balance: true });
   const step = Math.max(3, Math.min(10, Math.floor((scene.length * 0.65) / Math.max(1, layout.words))));
   return (
-    <SafeBox>
+    <SafeBox valign={scene.valign}>
       <Lines layout={layout} role="heading" color={theme.colors.text}
         wordStyle={(w) => {
           const p = enterAt(frame, fps, 2 + w.index * step, 14);
@@ -73,11 +73,19 @@ export const StatScene: React.FC<{ scene: SceneOf<"stat"> }> = ({ scene }) => {
   const appear = useEnter(0);
   const after = useEnter(countEnd - 6);
   const rounded = Math.round(value * 10 ** scene.decimals) / 10 ** scene.decimals;
+  // The suffix is often a noun whose form fits only the final number
+  // ("15 lat", but "1 rok", "2 lata"), so it appears when the count lands.
+  const counts = scene.count_from !== scene.value;
+  const tail = counts ? enterAt(frame, fps, countEnd) : 1;
   return (
-    <SafeBox style={{ gap: 36 }}>
+    <SafeBox valign={scene.valign} style={{ gap: 36 }}>
       <div style={{ ...rise(appear, 60) }}>
-        <Lines layout={{ ...number, lines: [[{ text: show(rounded), accent: false, index: 0 }]] }}
-          role="heading" color={accent} patch={{ uppercase: false }} style={{ lineHeight: 1 }} />
+        <Lines layout={{ ...number, lines: [[
+          { text: `${scene.prefix ?? ""}${format.format(rounded)}`, accent: false, index: 0, join: "space" },
+          ...(scene.suffix ? [{ text: scene.suffix, accent: false, index: 1, join: "none" as const }] : []),
+        ]] }}
+          role="heading" color={accent} patch={{ uppercase: false }} style={{ lineHeight: 1, whiteSpace: "pre" }}
+          wordStyle={(w) => (w.index === 1 ? { opacity: tail, whiteSpace: "pre" } : { whiteSpace: "pre" })} />
       </div>
       <div style={{ height: 10, width: BOX.width * 0.4 * after, background: accent, borderRadius: 5 }} />
       {label && <Lines layout={label} role="heading" color={text} style={rise(after, 40)} />}
@@ -102,7 +110,7 @@ export const BulletsScene: React.FC<{ scene: SceneOf<"bullets"> }> = ({ scene })
   const step = Math.max(6, Math.min(20, Math.floor((scene.length * 0.5) / scene.items.length)));
   const head = useEnter(0);
   return (
-    <SafeBox style={{ gap: 44 }}>
+    <SafeBox valign={scene.valign} style={{ gap: 44 }}>
       {title && <Lines layout={title} role="heading" color={text} style={rise(head, 50)} />}
       <div style={{ display: "flex", flexDirection: "column", gap: size * 0.75 }}>
         {items.map((layout, i) => {
@@ -130,7 +138,7 @@ export const QuoteScene: React.FC<{ scene: SceneOf<"quote"> }> = ({ scene }) => 
   const body = useEnter(6);
   const sign = useEnter(18);
   return (
-    <SafeBox style={{ gap: 32 }}>
+    <SafeBox valign={scene.valign} style={{ gap: 32 }}>
       <div style={{ ...rise(mark, 20), fontFamily: '"compose-heading", serif', fontWeight: 800, fontSize: 280, lineHeight: 0.7, height: 150, color: accent }}>
         “
       </div>

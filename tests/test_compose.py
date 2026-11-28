@@ -164,3 +164,69 @@ def test_validate_allows_silence_only_when_asked(tmp_path):
     assert code == 1 and any("silent" in i for i in strict["issues"])
     code, allowed = validate("--allow-silent")
     assert code == 0 and allowed["pass"] and any("silent" in w for w in allowed["warnings"])
+
+
+def test_reading_time_counts_digit_groups_once_and_skips_contact_lines(brand):
+    assert cs.words("Zadzwoń: +48 600 100 200") == 2
+    assert cs.words("do 1 000 000 zł · *biuro@example.com*") == 4
+    path = board(brand, [{"type": "outro", "duration": 3, "title": "Porozmawiajmy", "cta": "Zadzwoń: 600 100 200",
+                          "detail": "example.com · biuro@example.com · ul. Przykładowa 1, 00-001 Warszawa"}])
+    assert cs.check(str(path))[1] == []
+
+
+def test_valign_defaults_per_storyboard_and_scene(brand):
+    path = board(brand, [{"type": "title", "duration": 3, "title": "a"},
+                         {"type": "kinetic", "duration": 3, "text": "b", "valign": "top"},
+                         {"type": "screenshot", "duration": 3, "image": "shot.png"}], valign="bottom")
+    props, _ = cs.check(str(path))
+    assert [s.get("valign") for s in props["scenes"]] == ["bottom", "top", None]
+    assert props["storyboard"] == str(path)
+    assert cs.check(str(board(brand)))[0]["scenes"][0]["valign"] == "center"
+    assert "valign must be" in errors_of(board(brand, valign="middle"))
+    assert "valign" in errors_of(board(brand, [{"type": "screenshot", "duration": 3, "image": "shot.png",
+                                                "valign": "top"}]))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_music_check_finds_a_quiet_intro(tmp_path):
+    track = tmp_path / "bed.wav"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", "aevalsrc='sin(2*PI*220*t)*if(lt(t,6),0.005,0.4)':s=48000:d=14", str(track)], check=True)
+    proc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "music_check.py"), str(track)],
+                          capture_output=True, text=True)
+    out = json.loads(proc.stdout)
+    assert proc.returncode == 0 and 5.5 <= out["quiet_intro_sec"] <= 6.0
+    assert out["short_term_lufs"][0][0] == 3
+
+
+def test_review_page_describes_composed_reels(brand):
+    import review_page
+    work, out = brand / "work", brand / "out"
+    props, _ = cs.check(str(board(brand)))
+    write(work / "compose" / "short_03.json", props)
+    write(work / "render" / "nomusic" / "music.json",
+          {"short_03.mp4": {"music": "/music/bed-d.wav", "start_sec": 2, "volume_db": 0}})
+    write(out / "short_03_yt.mp4", "")
+    page = review_page.build(str(work), str(out))[0]
+    assert "Reels review · work" in page and "Storyboard" in page and str(board(brand)) in page
+    assert "<dt>Hook</dt><dd>Zażółć gęślą jaźń</dd>" in page
+    assert "4. outro 3.0 s: Zadzwoń" in page and "bed-d.wav from 2 s, 0 dB" in page
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("jq")), reason="needs ffmpeg and jq")
+def test_export_limits_true_peak(tmp_path):
+    render = tmp_path / "render"
+    render.mkdir()
+    # Quiet music with short loud bursts: loudness normalisation alone lets the bursts peak near 0 dBTP.
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "color=black:s=1080x1920:r=30:d=4",
+                    "-f", "lavfi", "-i", "aevalsrc='0.05*sin(2*PI*330*t)+0.95*sin(2*PI*90*t)*lt(mod(t,0.8),0.05)':s=48000:d=4",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k",
+                    str(render / "short_01.mp4")], check=True)
+    out = tmp_path / "out"
+    subprocess.run(["bash", os.path.join(SCRIPTS, "export.sh"), "--input-dir", str(render), "--output-dir", str(out),
+                    "--platform", "all", "--cpu"], check=True, capture_output=True)
+    proc = subprocess.run(["bash", os.path.join(SCRIPTS, "validate.sh"), "--output-dir", str(out)],
+                          capture_output=True, text=True)
+    files = json.loads(proc.stdout)["files"]
+    assert len(files) == 3 and all(f["true_peak_dbtp"] <= -0.5 for f in files), files

@@ -52,6 +52,8 @@ bash ROOT/scripts/add_music.sh --input-dir WORK/render --music 'TRACK' [--volume
 The music is looped to length, faded out at the end and ducked under speech.
 `--volume` is in dB (−20 is a quiet bed, −14 is prominent), `--start 30` begins 30 s
 into the track, `--only 2,5` limits it to some shorts, `--remove` takes it off again.
+`bash ROOT/scripts/py.sh music_check.py 'TRACK'` shows the track's loudness once a
+second and suggests a `--start` that skips a quiet intro.
 It can be re-run with other settings; after a re-render, run it again for those
 shorts (`--only`). Only use music the user has the rights to; the platforms mute or
 block videos with unlicensed tracks.

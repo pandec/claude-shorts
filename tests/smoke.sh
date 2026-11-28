@@ -149,8 +149,10 @@ if [ "$RENDER" = true ]; then
     bash "$ROOT/scripts/add_music.sh" --input-dir "$WORK/render" --music "$TMP/music.wav" \
         --volume -18 | jq -e '.failed == 0' >/dev/null
     cmp -s "$TMP/original.mp4" "$WORK/render/nomusic/short_02.mp4"
+    jq -e '.["short_02.mp4"].volume_db == -18' "$WORK/render/nomusic/music.json" >/dev/null
     bash "$ROOT/scripts/add_music.sh" --input-dir "$WORK/render" --remove >/dev/null
     cmp -s "$TMP/original.mp4" "$WORK/render/short_02.mp4"
+    [ ! -f "$WORK/render/nomusic/music.json" ]
     bash "$ROOT/scripts/add_music.sh" --input-dir "$WORK/render" --music "$TMP/music.wav" \
         --volume -12 | jq -e '.failed == 0' >/dev/null
     # Video untouched, audio still the same length as the picture.
@@ -165,6 +167,24 @@ if [ "$RENDER" = true ]; then
     ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT/short_02_yt.mp4" \
         | awk -v want="$(jq '.segments[1].render_duration' "$WORK/snapped_segments.json")" \
             '{ d = $1 - want; if (d < 0) d = -d; exit !(d < 0.2) }'
+
+    step "compose (shoot, prepare, render, sheet)"
+    CW="$TMP/compose"
+    node "$ROOT/remotion/compose.mjs" shoot --url "file://$ROOT/examples/compose/site/index.html#kontakt" \
+        --out "$CW/shot.png" --scale 1 --wait 0 --wait-for body | tail -1 \
+        | jq -e '.anchor_top_css > 0 and .steps == 1' >/dev/null
+    # NBSP binding, punctuation after markup, a counting suffix, slide and wipe, valign.
+    jq -n --arg theme "$ROOT/examples/compose/theme.json" '{version: 1, id: 1, theme: $theme, valign: "bottom",
+        scenes: [
+          {type: "title", duration: 3.5, title: "Ile wyniesie *Twoja rata*? Policz w kalkulatorze"},
+          {type: "stat", duration: 2.5, value: 20, suffix: " lat", label: "doświadczenia z\u00a0klientem", transition: "wipe"},
+          {type: "screenshot", duration: 2, image: "shot.png", caption: "Kontakt"},
+          {type: "outro", duration: 2, cta: "Zadzwoń", detail: "example.com · +48 000 000 000"}]}' > "$CW/board.json"
+    "$PYTHON" "$ROOT/scripts/compose_storyboard.py" prepare "$CW/board.json" --work "$CW" \
+        | jq -e '.failed == 0 and (.results[0].warnings | length == 0)' >/dev/null
+    node "$ROOT/remotion/compose.mjs" render --work "$CW" | tail -1 | jq -e '.segments_failed == 0' >/dev/null
+    "$PYTHON" "$ROOT/scripts/compose_storyboard.py" sheet --work "$CW" --transitions \
+        | jq -e '.images | length == 1' >/dev/null
 fi
 
 echo "smoke test passed ($(uname -s), bash ${BASH_VERSION})"

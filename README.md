@@ -40,7 +40,7 @@ Claude Code guides you through an interactive pipeline:
 - **Music bed** - Optional background track, looped to length and ducked under speech.
 - **Style profile** - Your usual choices (style, platform, pacing, music, spellings, things to avoid) are saved and reused, so later runs ask fewer questions.
 - **Audio-aware boundary snapping** - Never cuts mid-word or mid-sentence.
-- **Proper loudness** - Two-pass normalisation to -14 LUFS, then measured again on every export (loudness, true peak, audio/video length).
+- **Proper loudness** - Two-pass normalisation to -14 LUFS with a peak limiter, then measured again on every export (loudness, true peak, audio/video length).
 - **Safe by default** - URL downloads get a fixed file name (`yt-<id>.mp4`), never the video title, and only the first video of a playlist. The skill pre-approves only its own scripts: any other command still asks.
 - **Linux and macOS** - MLX transcription on the Apple Silicon GPU; CUDA for transcription and NVENC for export when an NVIDIA GPU is present; everything also runs on the CPU.
 
@@ -172,8 +172,9 @@ claude-shorts/
 │   ├── active_speaker.py       # Who is talking, from mouth movement
 │   ├── broll.py                # B-roll catalogue and word-anchored timing
 │   ├── add_music.sh            # Music bed with ducking
+│   ├── music_check.py          # Loudness of a music bed over time; quiet-intro check
 │   ├── captions.py             # Per-segment caption tracks + Claude's edits
-│   ├── export.sh               # Platform encodes, two-pass loudnorm
+│   ├── export.sh               # Platform encodes, two-pass loudnorm, peak limiter
 │   ├── validate.sh             # Output checks, loudness and true peak
 │   ├── review_page.py          # review.html for the finished shorts
 │   ├── compose_storyboard.py   # Compose mode: storyboard checks, render props, scene contact sheets

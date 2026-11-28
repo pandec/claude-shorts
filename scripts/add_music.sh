@@ -12,8 +12,10 @@
 #
 # The track loops if it is shorter than the short and fades out at the end.
 # Video is copied untouched; originals are kept in INPUT_DIR/nomusic/ so the
-# step can be repeated with other settings. Run it after rendering and before
-# export.sh (which then normalises the loudness of the final mix).
+# step can be repeated with other settings, and INPUT_DIR/nomusic/music.json
+# records which track and settings each short got (review_page.py shows it).
+# Run it after rendering and before export.sh (which then normalises the
+# loudness of the final mix).
 set -uo pipefail
 # Decimal points, not commas, in awk output: a comma splits the filter graph.
 export LC_ALL=C
@@ -37,6 +39,7 @@ if [ -z "$INPUT_DIR" ] || [ ! -d "$INPUT_DIR" ]; then
 fi
 ORIG_DIR="$INPUT_DIR/nomusic"
 MIX_TAG="claude-shorts-music-bed"   # marks files this script produced
+MUSIC_LOG="$ORIG_DIR/music.json"
 
 if [ "$REMOVE" = "true" ]; then
     RESTORED=0
@@ -45,6 +48,7 @@ if [ "$REMOVE" = "true" ]; then
         mv -f "$original" "$INPUT_DIR/$(basename "$original")"
         RESTORED=$((RESTORED + 1))
     done
+    rm -f "$MUSIC_LOG"
     jq -n --argjson n "$RESTORED" '{action:"remove_music", restored:$n}'
     exit 0
 fi
@@ -59,6 +63,7 @@ fi
 mkdir -p "$ORIG_DIR"
 RESULTS='[]'
 FAILED=0
+RECORD='{}'   # file -> music settings, merged into MUSIC_LOG
 
 for current in "$INPUT_DIR"/short_*.mp4; do
     [ -f "$current" ] || continue
@@ -100,12 +105,20 @@ for current in "$INPUT_DIR"/short_*.mp4; do
             -c:v copy -c:a aac -b:a 320k -t "$duration" -metadata comment="$MIX_TAG" \
             -movflags +faststart "$tmp" 2>"$INPUT_DIR/.music.log"; then
         mv -f "$tmp" "$current"
+        RECORD="$(jq -c --arg file "$name" --arg music "$MUSIC" --arg start "$START" --arg volume "$VOLUME" \
+            '. + {($file): {music: $music, start_sec: ($start|tonumber), volume_db: ($volume|tonumber)}}' <<<"$RECORD")"
     else
         rm -f "$tmp"; cp -f "$original" "$current"
         status="failed"; FAILED=$((FAILED + 1))
+        RECORD="$(jq -c --arg file "$name" '. + {($file): null}' <<<"$RECORD")"   # no music now
     fi
     RESULTS="$(jq -c --arg file "$name" --arg status "$status" '. + [{file:$file, status:$status}]' <<<"$RESULTS")"
 done
+
+if [ -f "$MUSIC_LOG" ]; then
+    RECORD="$(jq -c --argjson new "$RECORD" '. + $new' "$MUSIC_LOG" 2>/dev/null || echo "$RECORD")"
+fi
+jq -c 'with_entries(select(.value != null))' <<<"$RECORD" > "$MUSIC_LOG"
 
 jq -n --arg music "$MUSIC" --arg volume "$VOLUME" --arg duck "$DUCK" --argjson files "$RESULTS" \
     --argjson failed "$FAILED" --arg log "$INPUT_DIR/.music.log" \

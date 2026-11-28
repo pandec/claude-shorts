@@ -10,14 +10,18 @@
  *
  *   node compose.mjs shoot --url URL --out FILE.png [--width 390] [--height 844]
  *       [--scale 3] [--full-page] [--wait 800] [--motion]
+ *       [--click SEL] [--fill 'SEL=VALUE'] [--wait-for SEL|MS] ...
  *       Screenshot of a page at phone width (file://, or http(s) for a local
  *       preview server), for the storyboard's screenshot scene. --full-page
- *       captures the whole page height; without it, one viewport. Reduced
- *       motion is requested unless --motion is given, so intro animations
- *       are skipped or finished.
+ *       captures the whole page height; without it, one viewport, scrolled
+ *       to the URL's #anchor if it has one. Reduced motion is requested
+ *       unless --motion is given, so intro animations are skipped or
+ *       finished. --click, --fill and --wait-for run in the order given
+ *       before the capture, e.g. to fill a calculator and show its result.
  *
  * Progress and results are printed as one JSON object per line; exits non-zero
- * on failure. SHORTS_CHROME=/path/to/chrome overrides the browser, as in render.mjs.
+ * on failure. SHORTS_CHROME=/path/to/chrome overrides the browser, as in render.mjs;
+ * without it, the first run downloads Chrome Headless Shell once (and says so).
  */
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
@@ -39,7 +43,21 @@ const die = (message, extra = {}) => {
 const USAGE = `Usage:
   node compose.mjs render --work WORK [--only 1,3] [--concurrency N] [--crf 16]
   node compose.mjs shoot --url URL --out FILE.png [--width 390] [--height 844] [--scale 3]
-                         [--full-page] [--wait 800] [--motion]`;
+                         [--full-page] [--wait 800] [--motion]
+                         [--click SEL] [--fill 'SEL=VALUE'] [--wait-for SEL|MS] ...`;
+
+/** Remotion's Chrome Headless Shell, downloaded on first use with a notice first. */
+async function ensureChrome() {
+  const status = await ensureBrowser({
+    onBrowserDownload: () => {
+      log({ action: "browser", status: "downloading",
+        note: "First run: downloading Chrome Headless Shell (about 150 MB) once. Set SHORTS_CHROME to use an installed Chrome instead." });
+      return { version: null, onProgress: () => {} };
+    },
+  });
+  if (!("path" in status)) die(`No browser available (${status.type}); set SHORTS_CHROME`);
+  return status.path;
+}
 
 async function render(argv) {
   const { values: args } = parseArgs({
@@ -76,6 +94,7 @@ async function render(argv) {
   const startBundle = Date.now();
   const serveUrl = await bundle({ entryPoint: path.resolve(__dirname, "src/index.ts") });
   log({ action: "bundle", status: "complete", time_sec: Number(((Date.now() - startBundle) / 1000).toFixed(1)) });
+  if (!process.env.SHORTS_CHROME) await ensureChrome();
   const browser = await openBrowser("chrome", { browserExecutable: process.env.SHORTS_CHROME || undefined });
 
   const results = [];
@@ -181,8 +200,36 @@ function cdpClient(wsUrl) {
   });
 }
 
+/** Page-side code for one --click / --fill / --wait-for step; resolves to an error text or "". */
+function stepScript({ kind, value }) {
+  if (kind === "wait-for") {
+    return `(async () => {
+      for (let i = 0; i < 100; i++) {
+        if (document.querySelector(${JSON.stringify(value)})) return "";
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return "nothing matches after 10 s";
+    })()`;
+  }
+  // --fill: the value follows the last "=", so attribute selectors keep theirs.
+  const cut = value.lastIndexOf("=");
+  const selector = kind === "fill" ? value.slice(0, cut) : value;
+  const find = `const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return "nothing matches";`;
+  if (kind === "click") return `(() => { ${find} el.scrollIntoView({ block: "center" }); el.click(); return ""; })()`;
+  // Set the value through the native setter so frameworks that track it see the change.
+  return `(() => { ${find}
+    const proto = Object.getPrototypeOf(el);
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (!setter) return "not a form field";
+    el.focus(); setter.call(el, ${JSON.stringify(value.slice(cut + 1))});
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.blur(); return "";
+  })()`;
+}
+
 async function shoot(argv) {
-  const { values: args } = parseArgs({
+  const { values: args, tokens } = parseArgs({
     args: argv,
     options: {
       url: { type: "string" },
@@ -193,9 +240,22 @@ async function shoot(argv) {
       wait: { type: "string", default: "800" },
       "full-page": { type: "boolean", default: false },
       motion: { type: "boolean", default: false },
+      click: { type: "string", multiple: true },
+      fill: { type: "string", multiple: true },
+      "wait-for": { type: "string", multiple: true },
     },
     strict: true,
+    tokens: true,
   });
+  // Page steps in command-line order.
+  const steps = tokens
+    .filter((t) => t.kind === "option" && ["click", "fill", "wait-for"].includes(t.name))
+    .map((t) => ({ kind: t.name, value: t.value ?? "" }));
+  for (const step of steps) {
+    if (!step.value) die(`--${step.kind} needs a value`);
+    if (step.kind === "fill" && step.value.lastIndexOf("=") < 1) die(`--fill needs 'SELECTOR=VALUE': ${step.value}`);
+    if (step.kind === "wait-for" && /^\d+$/.test(step.value) && Number(step.value) > 30000) die("--wait-for MS must be 0-30000");
+  }
   if (!args.url || !args.out) die("Missing --url or --out", { usage: USAGE });
   let url;
   try {
@@ -210,12 +270,7 @@ async function shoot(argv) {
   if (!(wait >= 0 && wait <= 30000)) die("--wait must be 0-30000 ms");
   if (typeof WebSocket === "undefined") die("shoot needs Node.js 22 or newer (built-in WebSocket)");
 
-  let executable = process.env.SHORTS_CHROME;
-  if (!executable) {
-    const status = await ensureBrowser();
-    if (!("path" in status)) die(`No browser available (${status.type}); set SHORTS_CHROME`);
-    executable = status.path;
-  }
+  const executable = process.env.SHORTS_CHROME || (await ensureChrome());
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "compose-shoot-"));
   const chrome = spawn(executable, [
     "--headless", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
@@ -267,6 +322,32 @@ async function shoot(argv) {
         await Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
       })()`,
     });
+    for (const step of steps) {
+      if (step.kind === "wait-for" && /^\d+$/.test(step.value)) {
+        await new Promise((r) => setTimeout(r, Number(step.value)));
+        continue;
+      }
+      const { result } = await send("Runtime.evaluate", { expression: stepScript(step), awaitPromise: true, returnByValue: true });
+      if (result.value) throw new Error(`--${step.kind} ${step.value}: ${result.value}`);
+      await new Promise((r) => setTimeout(r, 150)); // let the page react
+    }
+    // A #anchor: scroll its element to the top of the viewport (the browser's
+    // own jump was undone by the scroll-through above).
+    let anchorTop = null;
+    if (url.hash.length > 1) {
+      const { result } = await send("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `(() => {
+          const id = decodeURIComponent(${JSON.stringify(url.hash.slice(1))});
+          const el = document.getElementById(id) || document.getElementsByName(id)[0];
+          if (!el) return null;
+          el.scrollIntoView({ block: "start" });
+          return Math.round(el.getBoundingClientRect().top + scrollY);
+        })()`,
+      });
+      anchorTop = result.value ?? null;
+      if (anchorTop === null) log({ action: "shoot", warning: `No element with id or name ${url.hash}; capturing from the top` });
+    }
     await new Promise((r) => setTimeout(r, wait));
     const { cssContentSize } = await send("Page.getLayoutMetrics");
     const fullHeight = Math.min(Math.ceil(cssContentSize.height), 16000);
@@ -282,6 +363,8 @@ async function shoot(argv) {
       action: "shoot", url: url.href, output: path.resolve(args.out),
       css_width: width, css_height: args["full-page"] ? fullHeight : height, scale,
       pixels: `${width * scale}x${(args["full-page"] ? fullHeight : height) * scale}`,
+      ...(anchorTop !== null ? { anchor_top_css: anchorTop } : {}),
+      ...(steps.length ? { steps: steps.length } : {}),
     });
   } finally {
     await cleanup();

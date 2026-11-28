@@ -26,16 +26,18 @@ const Timing = {
 };
 
 const Pair = z.tuple([z.number(), z.number()]);
+/** Vertical placement of a text scene in the safe zone (see SafeBox). */
+const VAlign = { valign: z.enum(["top", "center", "bottom"]) };
 
 export const SceneSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("title"), kicker: z.string().optional(), title: z.string(), subtitle: z.string().optional(), ...Timing }),
-  z.object({ type: z.literal("kinetic"), text: z.string(), ...Timing }),
+  z.object({ type: z.literal("title"), kicker: z.string().optional(), title: z.string(), subtitle: z.string().optional(), ...VAlign, ...Timing }),
+  z.object({ type: z.literal("kinetic"), text: z.string(), ...VAlign, ...Timing }),
   z.object({
     type: z.literal("stat"), value: z.number(), count_from: z.number(), decimals: z.number().int(),
     prefix: z.string().optional(), suffix: z.string().optional(), label: z.string().optional(),
-    caption: z.string().optional(), ...Timing,
+    caption: z.string().optional(), ...VAlign, ...Timing,
   }),
-  z.object({ type: z.literal("bullets"), title: z.string().optional(), items: z.array(z.string()), ...Timing }),
+  z.object({ type: z.literal("bullets"), title: z.string().optional(), items: z.array(z.string()), ...VAlign, ...Timing }),
   z.object({
     type: z.literal("screenshot"), image: z.string(), frame: z.enum(["phone", "browser"]),
     url: z.string().optional(), caption: z.string().optional(), scroll: Pair, zoom: Pair, ...Timing,
@@ -44,10 +46,10 @@ export const SceneSchema = z.discriminatedUnion("type", [
     type: z.literal("image"), image: z.string(), caption: z.string().optional(),
     fit: z.enum(["cover", "contain"]), focus: Pair, zoom: Pair, ...Timing,
   }),
-  z.object({ type: z.literal("quote"), text: z.string(), author: z.string(), source: z.string().optional(), ...Timing }),
+  z.object({ type: z.literal("quote"), text: z.string(), author: z.string(), source: z.string().optional(), ...VAlign, ...Timing }),
   z.object({
     type: z.literal("outro"), title: z.string().optional(), cta: z.string(), detail: z.string().optional(),
-    logo: z.boolean(), ...Timing,
+    logo: z.boolean(), ...VAlign, ...Timing,
   }),
 ]);
 export type Scene = z.infer<typeof SceneSchema>;
@@ -93,6 +95,8 @@ export const ComposeVideoPropsSchema = z.object({
   version: z.literal(1),
   id: z.number().int(),
   name: z.string(),
+  /** Absolute path of the storyboard the props were prepared from. */
+  storyboard: z.string().optional(),
   lang: z.string(),
   fps: z.number().int(),
   durationInFrames: z.number().int().positive(),

@@ -46,7 +46,8 @@ reframe.json                       compute_reframe.py (layout: fill | framed | s
                                                        run on the cut clips)
 broll_plan.json -> broll.json      written by Claude -> broll.py apply (optional; word-anchored cutaways)
 render/short_NN.mp4                remotion/render.mjs (punch-ins from segments[].keep, --broll)
-render/nomusic/                    add_music.sh        (optional; originals before the music bed)
+render/nomusic/                    add_music.sh        (optional; originals before the music bed,
+                                                       music.json: track and settings per short)
 qa/*.jpg                           contact_sheet.py
 qa/notes.json                      written by Claude  (one QA line per short)
 validation.json                    validate.sh --report
@@ -63,7 +64,7 @@ storyboards/short_NN.json          written by Claude (references/compose.md)
 shots/*.png                        compose.mjs shoot  (optional website screenshots)
 compose/assets/, compose/short_NN.json   compose_storyboard.py prepare (hashed assets, render props)
 render/short_NN.mp4                compose.mjs render (silent AAC track)
-qa/compose_short_NN.jpg            compose_storyboard.py sheet
+qa/compose_short_NN.jpg            compose_storyboard.py sheet [--transitions]
 ```
 
 Then the same add_music.sh, export.sh, `validate.sh [--allow-silent]` and review_page.py steps as the clip pipeline. `remotion/serve.mjs` is the loopback file server both renderers use.

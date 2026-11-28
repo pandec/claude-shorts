@@ -5,7 +5,9 @@
 #            [--platform youtube|tiktok|instagram|all] [--force] [--cpu]
 #
 # - Audio is loudness-normalised to -14 LUFS with two-pass loudnorm (measured
-#   once per short, then applied linearly, so dynamics are not pumped).
+#   once per short, then applied linearly, so dynamics are not pumped), then
+#   peak-limited at -1.5 dBFS at the delivery sample rate: AAC encoding adds
+#   up to about 1 dB of overshoot, which pushed music beds past -0.5 dBTP.
 # - Uses NVENC when it actually works, and falls back to libx264 if a GPU
 #   encode fails.
 # - An existing export is kept only if it is newer than its render; use --force
@@ -57,6 +59,9 @@ if [ "$USE_GPU" = "auto" ] && shorts_nvenc_works; then
 fi
 
 LOUDNORM_TARGET="I=-14:TP=-1:LRA=11"
+# -1.5 dBFS. Limiting at loudnorm's 192 kHz instead made overshoot worse:
+# the resampler's low-pass rebuilds the peaks the limiter cut.
+LIMITER="alimiter=limit=0.8414:attack=10:release=200:level=0"
 
 # Pass 1: measure loudness. Prints the loudnorm filter string to use.
 loudnorm_filter() {
@@ -81,21 +86,22 @@ loudnorm_filter() {
 encode() {
     local input="$1" output="$2" platform="$3" afilter="$4"
     local -a rate audio extra_cpu extra_gpu
+    local ar
     case "$platform" in
         youtube)
             rate=(-b:v 12M -maxrate 14M -bufsize 24M -profile:v high -level 4.2)
-            audio=(-c:a aac -b:a 192k -ar 48000)
+            ar=48000; audio=(-c:a aac -b:a 192k -ar "$ar")
             extra_cpu=(); extra_gpu=() ;;
         tiktok)
             rate=(-maxrate 10M -bufsize 20M)
-            audio=(-c:a aac -b:a 128k -ar 44100)
+            ar=44100; audio=(-c:a aac -b:a 128k -ar "$ar")
             extra_cpu=(-crf 18); extra_gpu=(-rc vbr -cq 19 -b:v 0) ;;
         instagram)
             rate=(-b:v 4500k -maxrate 5000k -bufsize 10M -profile:v high -level 4.2)
-            audio=(-c:a aac -b:a 128k -ar 44100)
+            ar=44100; audio=(-c:a aac -b:a 128k -ar "$ar")
             extra_cpu=(); extra_gpu=() ;;
     esac
-    local -a common=(-af "$afilter" "${audio[@]}" -pix_fmt yuv420p
+    local -a common=(-af "${afilter},aresample=${ar},${LIMITER}" "${audio[@]}" -pix_fmt yuv420p
                      -colorspace bt709 -color_primaries bt709 -color_trc bt709
                      -movflags +faststart)
     local tmp="${output%.mp4}.partial.mp4"

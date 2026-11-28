@@ -52,12 +52,31 @@ node ROOT/remotion/compose.mjs shoot --url 'file:///abs/path/site/index.html' \
 ```
 
 Phone width by default (`--width 390 --height 844 --scale 3`). `--full-page` captures
-the whole page for a scroll; without it, one screen. For a desktop view in the
-browser frame use `--width 1280 --height 800 --scale 1.5`. Pages run with reduced
+the whole page for a scroll; without it, one screen, scrolled to the URL's `#anchor`
+if it has one (the output gives the anchor's position as `anchor_top_css`, also for a
+full page). For a desktop view in the browser frame use `--width 1280 --height 800 --scale 1.5`. Pages run with reduced
 motion so intro animations do not block the content (`--motion` turns that off);
 `--wait 2000` gives slow pages more time. A local site can also be served first
 (`python3 -m http.server`, which asks for permission) and shot over
 `http://127.0.0.1:PORT/`. Read the PNG to check it before using it.
+
+To show a page in another state, such as a calculator with its result, add steps.
+They run in the order given, after the page has loaded and before the capture:
+
+```bash
+node ROOT/remotion/compose.mjs shoot --url 'file:///abs/path/site/kalkulator.html#wynik' \
+    --out WORK/shots/kalkulator-wynik.png --fill '#oprocentowanie=7,5' --wait-for '#wynik-h'
+```
+
+`--click SELECTOR` clicks an element, `--fill 'SELECTOR=VALUE'` types a value into a
+form field (the value follows the last `=`), and `--wait-for` takes a selector (waits
+up to 10 s for it to appear) or a number of milliseconds. A step whose selector
+matches nothing stops the capture with an error. A result the page computes is a
+claim too (Rule 1): use inputs from the brand's own example, or none.
+
+The first `shoot` or `render` without `SHORTS_CHROME` downloads Chrome Headless Shell
+(about 150 MB) once and prints a `"downloading"` notice first; `setup.sh` normally
+does this ahead of time.
 
 ### 3. Storyboards
 
@@ -78,7 +97,9 @@ It validates each storyboard and its theme (every problem, one per line), copies
 fonts, logo and images into `WORK/compose/assets/`, and writes the render props to
 `WORK/compose/short_NN.json`. Fix every error. Take `warnings` seriously: a reading-
 time warning means a scene has more words than viewers can read in its duration
-(about 3 words a second); lengthen the scene or cut words. `--dry-run` checks only.
+(about 3 words a second); lengthen the scene or cut words. A number in digit groups
+("600 100 200") counts as one word, and the outro's `cta` and `detail` (contact lines)
+and a screenshot's `url` are not counted. `--dry-run` checks only.
 
 ### 5. Render
 
@@ -92,10 +113,12 @@ renders in well under a minute on a laptop.
 ### 6. Look
 
 ```bash
-bash ROOT/scripts/py.sh compose_storyboard.py sheet --work WORK
+bash ROOT/scripts/py.sh compose_storyboard.py sheet --work WORK --transitions
 ```
 
-Read each `WORK/qa/compose_short_NN.jpg`: one frame per scene, late in the scene.
+Read each `WORK/qa/compose_short_NN.jpg`: one frame per scene, late in the scene, and
+with `--transitions` the middle of each transition before it, where both scenes share
+the frame.
 Check that no text is cut off or overlaps, accents fall on the right words, long
 words did not shrink a headline to a small size (shorten it or add `\n`), the
 screenshot shows the part of the page you meant, and pictures are not cropped
@@ -112,6 +135,22 @@ bash ROOT/scripts/add_music.sh --input-dir WORK/render --music 'TRACK' --volume 
 There is no speech to duck under, so keep the track at its own level; export
 normalises the loudness.
 
+Check a bed before you use it, especially a generated one: ACE-Step and similar
+models often start near-silent for 10–20 s and then jump in loudness.
+
+```bash
+bash ROOT/scripts/py.sh music_check.py 'TRACK'
+```
+
+It prints the short-term loudness once a second (`short_term_lufs`, EBU R128, 3 s
+window), the loudness range (`lra_lu`) and `quiet_intro_sec`. Pass `--start` with the
+suggested value to skip a quiet intro. A loudness range above about 8 LU, or a step
+of 10 LU or more between seconds, will not sound even under a 20–30 s reel; pick
+another bed or another start. Without the helper, the same values come from
+`ffmpeg -i TRACK -af ebur128 -f null -` (the `S:` column, ten lines a second).
+`add_music.sh` records the track and settings per short in
+`WORK/render/nomusic/music.json`; the review page shows them.
+
 ### 8. Export, validate, review
 
 ```bash
@@ -124,7 +163,8 @@ warning, not a failure. Platforms handle a silent AAC track; a file with no audi
 stream at all is what they reject or misreport.
 
 Write `OUT/short_NN.md` per `ROOT/references/upload-copy.md` (same no-invention rule),
-then `bash ROOT/scripts/py.sh review_page.py --work WORK --out OUT`.
+then `bash ROOT/scripts/py.sh review_page.py --work WORK --out OUT`. For composed
+reels it shows each reel's name, storyboard path, hook, scene list and music track.
 
 ## Theme format (version 1)
 
@@ -185,6 +225,7 @@ Relative paths resolve against the storyboard file's folder.
   "lang": "pl",
   "progress_bar": true,
   "transition": {"type": "slide", "duration": 0.45},
+  "valign": "center",
   "scenes": [
     {"type": "title", "duration": 4.5, "kicker": "Marka", "title": "Kredyt *bez zabezpieczenia*"},
     {"type": "outro", "duration": 4, "title": "Porozmawiajmy", "cta": "Zadzwoń", "detail": "example.pl"}
@@ -195,23 +236,33 @@ Relative paths resolve against the storyboard file's folder.
 Top level: `version` (1), `id` (1–99), `theme` (path) and `scenes` are required.
 `fps` 24/25/30/50/60 (default 30), `lang` (default `pl`; number format and upper
 case), `progress_bar` (default true, accent colour), `transition` (default for every
-scene after the first: `slide` 0.45 s), `name` and `notes` (free text). The total
-must be 3–180 s.
+scene after the first: `slide` 0.5 s), `valign` (default for every text scene:
+`center`, see Layout), `name` and `notes` (free text). The total must be 3–180 s.
 
 Every scene has `type` and `duration` (seconds, 0.5–30) and may override
 `transition` with a name or `{"type", "duration"}`: `none`, `fade` (dips through the
 background), `slide` (pushes the previous scene left), `wipe` (accent bar sweeps up).
-A transition plays at the start of its scene, over the end of the previous one.
+A transition plays at the start of its scene, over the end of the previous one. The
+incoming scene is opaque, so `slide` and `wipe` never show two scenes' text on top
+of each other.
+
+The text scenes (`title`, `kinetic`, `stat`, `bullets`, `quote`, `outro`) also take
+`valign`: `top`, `center` or `bottom` (default: the storyboard's `valign`).
 
 Text fields marked † accept `*accent*` markup and `\n` for a forced line break.
+Punctuation right after markup stays attached (`*Twoja rata*?` renders "Twoja rata?"
+with a white "?"). A non-breaking space (U+00A0, written `\u00a0` in JSON) keeps two
+words on one line. With `lang` `pl`, a one-letter word ("a", "i", "o", "u", "w", "z")
+is bound to the next word automatically, so it never ends a line; no `\n` is needed
+for that.
 
 | type | fields (required in bold) | what it shows |
 |------|---------------------------|---------------|
 | `title` | **`title`**†, `kicker`† (small, uppercase, accent), `subtitle`† | Hook or chapter title; words rise in one by one |
 | `kinetic` | **`text`**† | Large text revealed word by word over the first two thirds |
-| `stat` | **`value`** (number), `count_from` (0), `decimals` (auto), `prefix`, `suffix` (kept as written: `" zł"`), `label`†, `caption`† | Number counting up, in the locale's format |
+| `stat` | **`value`** (number), `count_from` (0), `decimals` (auto), `prefix`, `suffix` (kept as written: `" zł"`), `label`†, `caption`† | Number counting up, in the locale's format. The `suffix` appears when the count lands, so a noun in the form for the final number ("15 lat") never stands next to another number ("1 lat"); with `count_from` equal to `value` it shows from the start |
 | `bullets` | **`items`**† (1–6), `title`† | List revealed item by item |
-| `screenshot` | **`image`**, `frame` (`phone`\|`browser`), `url` (browser bar), `caption`†, `scroll` ([0, 0]: fractions of the scrollable height, start to end), `zoom` ([1, 1]) | A capture in a device frame, scrolling and zooming |
+| `screenshot` | **`image`**, `frame` (`phone`\|`browser`), `url` (browser bar), `caption`†, `scroll` ([0, 0]: fractions of the scrollable height, start to end), `zoom` ([1, 1]) | A capture in a device frame, scrolling and zooming. In the phone frame the page starts below the status band with the dynamic island; the visible window is 588 × 1155 px, about 766 CSS px of a 390 px wide capture |
 | `image` | **`image`**, `caption`†, `fit` (`cover`\|`contain`), `focus` ([0.5, 0.5]), `zoom` ([1, 1.12]) | Full-bleed picture with a slow push-in, or a card |
 | `quote` | **`text`**†, **`author`**, `source` | A real, attributed statement (Rule 2) |
 | `outro` | **`cta`**, `title`†, `detail`, `logo` (true) | Logo, line, call-to-action button, contact line |
@@ -229,10 +280,16 @@ All text stays inside the platform safe zone the captions use
 clear of the button column on the right. Backgrounds, pictures and the phone frame
 may run past it.
 
+`valign` places a text scene's block in that zone. `center` (the default) centres it
+on the frame, not on the safe zone, whose bottom margin is twice its top one, and
+moves a tall block up only as far as the bottom margin needs. `top` starts it at the
+top margin; `bottom` ends it at the bottom margin.
+
 Each text block gets the largest size, up to a per-scene maximum, at which every
 word fits the width whole and the block fits its line limit: long words such as
-"Najkorzystniejszego" shrink the size, never break. Headings balance their line
-lengths. Words are measured with the theme's real fonts after they load.
+"Najkorzystniejszego" shrink the size, never break. Words bound by a non-breaking
+space count as one long word. Headings and kinetic text balance their line lengths,
+each paragraph between forced breaks on its own. Words are measured with the theme's real fonts after they load.
 
 ## Troubleshooting
 

@@ -27,7 +27,7 @@ const composeDefaults: ComposeVideoProps = {
     radius: 28,
   },
   scenes: [{
-    type: "title", title: "Zażółć *gęślą* jaźń", duration: 3,
+    type: "title", title: "Zażółć *gęślą* jaźń", duration: 3, valign: "center",
     transition: { type: "none", duration: 0, frames: 0 }, from: 0, length: 90, frames: 90,
   }],
 };

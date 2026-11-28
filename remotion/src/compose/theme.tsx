@@ -36,9 +36,20 @@ export const useFit = () => {
     fitText(text, { role, font: { ...theme.fonts[role], ...patch }, lang, ...o });
 };
 
-export const SafeBox: React.FC<{ children: React.ReactNode; style?: CSSProperties }> = ({ children, style }) => (
-  <div style={{ position: "absolute", ...BOX, display: "flex", flexDirection: "column", justifyContent: "center", ...style }}>
-    {children}
+export type VAlign = "top" | "center" | "bottom";
+
+/**
+ * The safe box with its content placed vertically. "center" centres the
+ * block on the frame, not on the safe box (whose bottom margin is twice its
+ * top one), and moves it up only as far as it must to stay above the bottom
+ * margin: the top spacer starts SAFE.bottom - SAFE.top px taller than the
+ * bottom one, and only it shrinks.
+ */
+export const SafeBox: React.FC<{ children: React.ReactNode; style?: CSSProperties; valign?: VAlign }> = ({ children, style, valign = "center" }) => (
+  <div style={{ position: "absolute", ...BOX, display: "flex", flexDirection: "column" }}>
+    {valign !== "top" && <div style={{ flex: valign === "center" ? `1 1 ${SAFE.bottom - SAFE.top}px` : "1 1 0px", minHeight: 0 }} />}
+    <div style={{ display: "flex", flexDirection: "column", ...style }}>{children}</div>
+    {valign !== "bottom" && <div style={{ flex: "1 0 0px" }} />}
   </div>
 );
 
@@ -86,8 +97,8 @@ export const Lines: React.FC<LinesProps> = ({ layout, role, color, align = "left
       {layout.lines.map((line, i) => (
         <div key={i} style={{ whiteSpace: "nowrap" }}>
           {line.map((word, j) => (
-            <span key={word.index}>
-              {j > 0 && " "}
+            <span key={j}>
+              {j > 0 && word.join !== "none" && (word.join === "nbsp" ? "\u00a0" : " ")}
               <span style={{ display: "inline-block", color: word.accent ? theme.colors.accent : undefined, ...wordStyle?.(word) }}>
                 {word.text}
               </span>

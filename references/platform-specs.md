@@ -141,13 +141,14 @@ All three platforms accept vertical clips of at least 3 minutes, so the pipeline
 All exports normalize audio to -14 LUFS (EBU R128) using FFmpeg's `loudnorm` filter in two passes:
 
 1. **Measure** the rendered short: `loudnorm=I=-14:TP=-1:LRA=11:print_format=json`
-2. **Apply** with the measured values and `linear=true`, so the whole clip gets one constant gain instead of the pumping that single-pass (dynamic) mode can cause
+2. **Apply** with the measured values and `linear=true`, so the whole clip gets one constant gain instead of the pumping that single-pass (dynamic) mode can cause. (loudnorm itself falls back to dynamic mode when the clip's loudness range is wider than `LRA` or the gain would break the true-peak limit.)
+3. **Limit** the peaks at -1.5 dBFS at the delivery sample rate: `aresample=48000,alimiter=limit=0.8414:attack=10:release=200:level=0` (44.1 kHz for TikTok and Instagram). AAC encoding adds up to about 1 dB of overshoot; without the limiter, music beds reached -0.3 dBTP. Limiting at loudnorm's 192 kHz output does not work: the resampler rebuilds the peaks.
 
 - `I=-14` — integrated loudness target (-14 LUFS, YouTube/streaming standard)
 - `TP=-1` — true peak max (-1 dBFS headroom, prevents clipping)
 - `LRA=11` — loudness range (dynamic variation allowed)
 
-The FFmpeg commands above show the single-pass form for brevity; `export.sh` substitutes the measured two-pass filter.
+The FFmpeg commands above show the single-pass form for brevity; `export.sh` substitutes the measured two-pass filter and adds the limiter.
 
 `validate.sh` measures every export again (EBU R128 integrated loudness and true peak, `ebur128=peak=true`). AAC encoding moves the values slightly, so it warns only when loudness is more than 1.5 LU from -14 LUFS or the true peak is above -0.5 dBTP. It fails a file whose audio is silent (a warning with `--allow-silent`, for composed reels without music) or whose audio and video streams differ in length by more than 0.3 s.
 

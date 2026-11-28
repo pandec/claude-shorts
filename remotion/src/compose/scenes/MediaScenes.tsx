@@ -10,7 +10,8 @@ const ease = Easing.inOut(Easing.cubic);
 const along = (frame: number, range: [number, number], pair: [number, number]) =>
   interpolate(frame, range, pair, { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: ease });
 
-const PHONE = { width: 620, bezel: 16, radius: 92 };
+/** status: the band above the page that holds the dynamic island. */
+const PHONE = { width: 620, bezel: 16, radius: 92, status: 84 };
 const BROWSER = { width: BOX.width, bar: 84 };
 
 /**
@@ -31,6 +32,8 @@ export const ScreenshotScene: React.FC<{ scene: SceneOf<"screenshot"> }> = ({ sc
   // The phone may run past the bottom safe line: only the top of a page matters.
   const height = phone ? Math.round(PHONE.width * 2.05) : Math.min(1150, HEIGHT - 300 - top);
   const screenHeight = phone ? height - 2 * PHONE.bezel : height - BROWSER.bar;
+  // The page starts below the status band, so the island never covers it.
+  const viewport = screenHeight - (phone ? PHONE.status : 0);
   const enter = useEnter(0);
   const words = useEnter(4);
   const motion: [number, number] = [Math.round(scene.length * 0.15), scene.length];
@@ -39,19 +42,25 @@ export const ScreenshotScene: React.FC<{ scene: SceneOf<"screenshot"> }> = ({ sc
   const urlSize = scene.url ? fitLine(scene.url, { role: "body", font: theme.fonts.body, lang, width: width - 300, maxSize: 30 }) : 0;
 
   const screen = (
-    <div style={{ position: "relative", height: screenHeight, overflow: "hidden", background: "white",
+    <div style={{ position: "relative", height: screenHeight, overflow: "hidden", background: phone ? "#0b0b0f" : "white",
       borderRadius: phone ? PHONE.radius - PHONE.bezel : `0 0 ${theme.radius}px ${theme.radius}px` }}>
-      {/* translateY percentages refer to the image's own height. */}
-      <Img src={asset(scene.image)} style={{ display: "block", width: "100%",
-        transform: `translateY(calc(${-scroll} * (100% - ${screenHeight}px)))` }} />
-      {phone && <div style={{ position: "absolute", top: 18, left: "50%", width: 170, height: 48, marginLeft: -85, borderRadius: 24, background: "#000" }} />}
+      {phone && (
+        <div style={{ position: "relative", height: PHONE.status }}>
+          <div style={{ position: "absolute", top: 18, left: "50%", width: 170, height: 48, marginLeft: -85, borderRadius: 24, background: "#000" }} />
+        </div>
+      )}
+      <div style={{ height: viewport, overflow: "hidden", background: "white" }}>
+        {/* translateY percentages refer to the image's own height. */}
+        <Img src={asset(scene.image)} style={{ display: "block", width: "100%",
+          transform: `translateY(calc(${-scroll} * (100% - ${viewport}px)))` }} />
+      </div>
     </div>
   );
 
   return (
     <AbsoluteFill>
       {caption && (
-        <SafeBox style={{ justifyContent: "flex-start", ...rise(words, 30) }}>
+        <SafeBox valign="top" style={rise(words, 30)}>
           <Lines layout={caption} role="heading" color={text} align="center" />
         </SafeBox>
       )}
@@ -111,7 +120,7 @@ export const ImageScene: React.FC<{ scene: SceneOf<"image"> }> = ({ scene }) => 
       {caption && (
         <>
           <AbsoluteFill style={{ background: `linear-gradient(to top, ${alpha(background, 0.95)} 0%, ${alpha(background, 0.75)} 35%, ${alpha(background, 0)} 65%)` }} />
-          <SafeBox style={{ justifyContent: "flex-end" }}>
+          <SafeBox valign="bottom">
             <Lines layout={caption} role="heading" color={text} style={rise(words, 50)} />
           </SafeBox>
         </>
@@ -135,7 +144,7 @@ export const OutroScene: React.FC<{ scene: SceneOf<"outro"> }> = ({ scene }) => 
   const pulse = 1 + 0.025 * Math.max(0, Math.sin(((frame - 30) / 30) * Math.PI));
   const cased = theme.fonts.heading.uppercase ? scene.cta.toLocaleUpperCase(lang) : scene.cta;
   return (
-    <SafeBox style={{ alignItems: "center", gap: 56 }}>
+    <SafeBox valign={scene.valign} style={{ alignItems: "center", gap: 56 }}>
       {scene.logo && theme.logo && (
         <Img src={asset(theme.logo)} style={{ maxWidth: 640, maxHeight: 340, objectFit: "contain", opacity: logo, transform: `scale(${0.85 + 0.15 * logo})` }} />
       )}

@@ -15,6 +15,8 @@ Inputs (all optional except the exports):
   WORK/source.json            source title / channel / URL for the header
   WORK/validation.json        validate.sh --report output
   WORK/qa/notes.json          {"<segment id>": "what Claude checked or saw"}
+  WORK/compose/short_NN.json  compose mode: reel name, storyboard, hook and scene list
+  WORK/render/nomusic/music.json   add_music.sh: the music track of each short
 
 With --csv it also writes OUT/posting.csv for handing a batch to someone else:
 one row per export with the file, platform and every upload-copy section as a
@@ -46,7 +48,7 @@ article h2{margin:0 0 10px;font-size:18px}.row{display:flex;gap:20px;flex-wrap:w
 .players{display:flex;gap:12px;flex-wrap:wrap}.players figure{margin:0}
 video{width:220px;aspect-ratio:9/16;background:#000;border-radius:6px}
 figcaption{font-size:12px;color:#555;text-align:center}.meta{flex:1;min-width:280px}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0 0 12px}dt{color:#666}dd{margin:0}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0 0 12px}dt{color:#666}dd{margin:0;white-space:pre-line}
 .bad{color:#b00020}.warn{color:#9a5b00}.ok{color:#0a7a2f}
 section.copy{border-top:1px solid #eee;padding-top:8px;margin-top:8px}
 section.copy h3{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin:0 0 4px;color:#444}
@@ -127,6 +129,46 @@ def safe_link(url):
     return str(url) if parsed.scheme in ("http", "https") and parsed.netloc else None
 
 
+def plain(text):
+    """Storyboard text without accent markup and forced breaks."""
+    return " ".join(str(text).replace("*", "").split())
+
+
+def scene_text(scene):
+    """The words a composed scene shows, for the review page."""
+    kind = scene.get("type")
+    if kind == "stat":
+        number = f"{scene.get('prefix') or ''}{scene.get('value')}{scene.get('suffix') or ''}"
+        parts = [number, scene.get("label"), scene.get("caption")]
+    elif kind == "bullets":
+        parts = [scene.get("title"), "; ".join(plain(i) for i in scene.get("items") or [])]
+    elif kind == "quote":
+        parts = [scene.get("text"), f"— {scene.get('author')}"]
+    elif kind == "outro":
+        parts = [scene.get("title"), scene.get("cta"), scene.get("detail")]
+    else:
+        parts = [scene.get(k) for k in ("kicker", "title", "subtitle", "text", "caption")]
+    return " / ".join(plain(p) for p in parts if p)
+
+
+def compose_rows(props, music):
+    """Review rows for a composed reel: name, storyboard, hook, scenes, music."""
+    rows = []
+    if props.get("name"):
+        rows.append(("Reel", props["name"]))
+    if props.get("storyboard"):
+        rows.append(("Storyboard", props["storyboard"]))
+    scenes = props.get("scenes") or []
+    if scenes:
+        rows.append(("Hook", scene_text(scenes[0])))
+        rows.append(("Scenes", "\n".join(f"{i}. {s.get('type')} {s.get('duration')} s: {scene_text(s)}"
+                                         for i, s in enumerate(scenes, 1))))
+    if isinstance(music, dict) and music.get("music"):
+        rows.append(("Music", f"{os.path.basename(str(music['music']))} from {music.get('start_sec', 0)} s, "
+                              f"{music.get('volume_db', 0)} dB"))
+    return rows
+
+
 def by_platform(files):
     return sorted(files, key=lambda p: ORDER.index(p[0]) if p[0] in ORDER else len(ORDER))
 
@@ -174,6 +216,7 @@ def build(work, out):
     validation = {f.get("file"): f for f in (load(os.path.join(work, "validation.json")) or {}).get("files", [])}
     notes = load(os.path.join(work, "qa", "notes.json")) or {}
     source = load(os.path.join(work, "source.json")) or {}
+    music = load(os.path.join(work, "render", "nomusic", "music.json")) or {}
 
     ids = sorted(set(exports) | set(sidecars))
     parts = []
@@ -210,6 +253,11 @@ def build(work, out):
             hook = " / ".join(x for x in (seg.get("hook_line1"), seg.get("hook_line2")) if x)
             if hook:
                 rows.append(("Hook", hook))
+        props = load(os.path.join(work, "compose", f"short_{sid:02d}.json"))
+        if isinstance(props, dict):
+            rows += compose_rows(props, music.get(f"short_{sid:02d}.mp4") if isinstance(music, dict) else None)
+        elif isinstance(music, dict) and isinstance(music.get(f"short_{sid:02d}.mp4"), dict):
+            rows += compose_rows({}, music[f"short_{sid:02d}.mp4"])
         for key, label in (("reason", "Why"), ("opener", "Opener"), ("payoff", "Payoff")):
             val = cand.get(key)
             if isinstance(val, dict):
@@ -235,6 +283,9 @@ def build(work, out):
                      f'<div class="players">{"".join(players) or "<p class=bad>No export found.</p>"}</div>'
                      f'<div class="meta"><dl>{dl}</dl>{"".join(copy)}</div></div></article>')
 
+    # Composed reels have no source video: name the page after the project (WORK).
+    composed = os.path.isdir(os.path.join(work, "compose"))
+    project = os.path.basename(os.path.abspath(work if composed else out))
     title = source.get("title")
     src = ""
     if title or source.get("url"):
@@ -246,8 +297,8 @@ def build(work, out):
     page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>Review · {esc(os.path.basename(os.path.abspath(out)))}</title><style>{CSS}</style></head><body>"
-        f"<header><h1>Shorts review · {esc(os.path.basename(os.path.abspath(out)))}</h1>"
+        f"<title>Review · {esc(project)}</title><style>{CSS}</style></head><body>"
+        f"<header><h1>{'Reels' if composed else 'Shorts'} review · {esc(project)}</h1>"
         f"<div>{src}</div><div>{len(ids)} shorts · ticks are stored in this browser only</div></header>"
         f"<main>{''.join(parts) or '<p>No shorts found.</p>'}</main><script>{SCRIPT}</script></body></html>\n")
     return page, len(ids), exports, sidecars

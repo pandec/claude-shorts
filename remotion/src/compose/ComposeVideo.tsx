@@ -97,7 +97,10 @@ const Background: React.FC<{ theme: Theme; frame: number }> = ({ theme, frame })
     ? [`repeating-linear-gradient(0deg, ${alpha(muted, 0.07)} 0 2px, transparent 2px 120px)`,
        `repeating-linear-gradient(90deg, ${alpha(muted, 0.07)} 0 2px, transparent 2px 120px)`]
     : [];
-  return <AbsoluteFill style={{ background: [...grid, ...glow].join(", "), backgroundColor: background }} />;
+  // The colour goes in the shorthand as its last layer: a separate backgroundColor
+  // is reset by every per-frame update of `background`, which left the scene
+  // see-through and let slide and wipe show both scenes' text at once.
+  return <AbsoluteFill style={{ background: [...grid, ...glow, background].join(", ") }} />;
 };
 
 const registered = new Map<string, FontFace>();

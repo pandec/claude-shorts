@@ -9,7 +9,8 @@
 
   sheet    One frame per scene of each composed render (after its entrance
            animation), in a grid, to check the text and layout of every scene.
-               python3 compose_storyboard.py sheet --work WORK [--only 1,3]
+           --transitions adds the midpoint of every transition between them.
+               python3 compose_storyboard.py sheet --work WORK [--only 1,3] [--transitions]
 
 The storyboard and theme formats are documented in references/compose.md.
 Relative paths in a storyboard resolve against the storyboard's folder;
@@ -38,25 +39,31 @@ FONT_EXT = (".ttf", ".otf", ".woff", ".woff2")
 HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 STRETCH = re.compile(r"^\d{2,3}(?:\.\d+)?%$")
 
+VALIGNS = ("top", "center", "bottom")
+VALIGN = ("enum:" + ",".join(VALIGNS), False)
+
 # Scene fields: name -> (kind, required). Text fields accept *accent* markup.
 SCENES = {
-    "title": {"kicker": ("text", False), "title": ("text", True), "subtitle": ("text", False)},
-    "kinetic": {"text": ("text", True)},
+    "title": {"kicker": ("text", False), "title": ("text", True), "subtitle": ("text", False), "valign": VALIGN},
+    "kinetic": {"text": ("text", True), "valign": VALIGN},
     "stat": {"value": ("number", True), "count_from": ("number", False), "decimals": ("int", False),
              "prefix": ("affix", False), "suffix": ("affix", False), "label": ("text", False),
-             "caption": ("text", False)},
-    "bullets": {"title": ("text", False), "items": ("items", True)},
+             "caption": ("text", False), "valign": VALIGN},
+    "bullets": {"title": ("text", False), "items": ("items", True), "valign": VALIGN},
     "screenshot": {"image": ("image", True), "frame": ("enum:phone,browser", False),
                    "url": ("plain", False), "caption": ("text", False),
                    "scroll": ("range01", False), "zoom": ("zoom", False)},
     "image": {"image": ("image", True), "caption": ("text", False), "fit": ("enum:cover,contain", False),
               "focus": ("range01", False), "zoom": ("zoom", False)},
-    "quote": {"text": ("text", True), "author": ("plain", True), "source": ("plain", False)},
+    "quote": {"text": ("text", True), "author": ("plain", True), "source": ("plain", False), "valign": VALIGN},
     "outro": {"title": ("text", False), "cta": ("plain", True), "detail": ("plain", False),
-              "logo": ("bool", False)},
+              "logo": ("bool", False), "valign": VALIGN},
 }
+# Fields the reading-time check skips: contact lines and the browser bar are
+# looked up, not read.
+NOT_READ = {"outro": {"cta", "detail"}, "screenshot": {"url"}}
 COMMON = {"type", "duration", "transition"}
-TOP = {"version", "id", "name", "theme", "fps", "lang", "progress_bar", "transition", "scenes",
+TOP = {"version", "id", "name", "theme", "fps", "lang", "progress_bar", "transition", "valign", "scenes",
        "voiceover", "notes"}
 THEME_TOP = {"version", "name", "colors", "fonts", "logo", "background", "radius", "notes"}
 COLORS_REQUIRED = ("background", "text", "accent")
@@ -77,8 +84,14 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+# A number written in digit groups ("1 000 000", "+48 600 100 200") reads as one word.
+DIGIT_GROUPS = re.compile(r"(?<=\d)[ \u00a0\u202f.,-](?=\d)")
+
+
 def words(text):
-    return len(re.findall(r"\w+", text.replace("*", "")))
+    """Words a viewer reads: whitespace-separated tokens with a letter or digit."""
+    tokens = DIGIT_GROUPS.sub("", text.replace("*", "")).split()
+    return sum(1 for t in tokens if any(c.isalnum() for c in t))
 
 
 def resolve(base_dir, value):
@@ -248,7 +261,10 @@ class Checker:
             out.setdefault("logo", True)
 
     def reading_time(self, where, out):
-        texts = [v for k, v in out.items() if isinstance(v, str) and k not in ("type", "image", "frame", "fit")]
+        skip = NOT_READ.get(out["type"], set())
+        fields = SCENES[out["type"]]
+        texts = [out[k] for k, (kind, _) in fields.items()
+                 if kind in ("text", "plain", "affix") and k not in skip and isinstance(out.get(k), str)]
         texts += [v for v in out.get("items") or [] if isinstance(v, str)]
         count = sum(words(t) for t in texts)
         needed = 0.8 + count / WORDS_PER_SECOND
@@ -393,6 +409,10 @@ class Checker:
             self.error(path, "progress_bar must be true or false")
         default = self.transition(f"{path} transition", data.get("transition"),
                                   {"type": "slide", "duration": 0.5})
+        valign = data.get("valign", "center")
+        if valign not in VALIGNS:
+            self.error(path, f"valign must be one of {', '.join(VALIGNS)}")
+            valign = "center"
         theme = None
         if not isinstance(data.get("theme"), str):
             self.error(path, "theme must be the path of a theme JSON file")
@@ -413,6 +433,8 @@ class Checker:
                 continue
             raw = scene.get("transition")
             out["transition"] = self.transition(f"scenes[{i}].transition", raw, default)
+            if "valign" in SCENES[out["type"]]:
+                out.setdefault("valign", valign)
             if not scenes:
                 out["transition"] = {"type": "none", "duration": 0.0}
             scenes.append(out)
@@ -463,7 +485,7 @@ def check(path, assets_dir=None):
         raise StoryboardError(checker.errors)
     total = timeline(board)
     props = {
-        "version": VERSION, "id": board["id"], "name": board["name"], "lang": board["lang"],
+        "version": VERSION, "id": board["id"], "name": board["name"], "storyboard": path, "lang": board["lang"],
         "fps": board["fps"], "durationInFrames": total, "progressBar": board["progress_bar"],
         "assetBase": "", "theme": board["theme"], "scenes": board["scenes"],
     }
@@ -522,12 +544,18 @@ def cmd_sheet(args):
         props = read_json(os.path.join(compose_dir, name))
         fps = props["fps"]
         # Late in each scene: entrance animations and word reveals are done,
-        # the next transition has not started.
-        times = [(s["from"] + s["length"] * 0.85) / fps for s in props["scenes"]]
+        # the next transition has not started. With --transitions, also the
+        # middle of each transition, where two scenes share the frame.
+        shots = []
+        for scene in props["scenes"]:
+            move = scene["transition"]
+            if args.transitions and move["frames"] > 0:
+                shots.append(((scene["from"] + move["frames"] / 2) / fps, f"{move['type']} > {scene['type']}"))
+            shots.append(((scene["from"] + scene["length"] * 0.85) / fps, scene["type"]))
         cells = []
-        for (t, frame), scene in zip(grab_frames(video, times, max_width=540), props["scenes"]):
+        for (t, frame), (_, name) in zip(grab_frames(video, [t for t, _ in shots], max_width=540), shots):
             cell = fit(frame.copy(), 405, 720)
-            label(cell, f"{t:.1f}s {scene['type']}")
+            label(cell, f"{t:.1f}s {name}")
             cells.append(cell)
         if cells:
             images.append(save(os.path.join(args.work, "qa", f"compose_short_{sid:02d}.jpg"),
@@ -548,6 +576,7 @@ def main():
     sheet = sub.add_parser("sheet", help="one frame per scene of each composed render")
     sheet.add_argument("--work", required=True)
     sheet.add_argument("--only")
+    sheet.add_argument("--transitions", action="store_true", help="add the midpoint of every transition")
     sheet.set_defaults(func=cmd_sheet)
     args = parser.parse_args()
     args.func(args)

@@ -2,6 +2,22 @@
 import fs from "fs";
 import http from "http";
 import path from "path";
+import { fileURLToPath } from "url";
+
+/**
+ * Run `fn` with this directory as the working directory. Remotion finds (and
+ * downloads) Chrome Headless Shell relative to the working directory, so
+ * without this a run from another folder downloads a second copy there.
+ */
+export async function inRemotionDir(fn) {
+  const previous = process.cwd();
+  process.chdir(path.dirname(fileURLToPath(import.meta.url)));
+  try {
+    return await fn();
+  } finally {
+    process.chdir(previous);
+  }
+}
 
 const MIME = {
   ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",

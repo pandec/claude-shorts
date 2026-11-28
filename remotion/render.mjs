@@ -27,7 +27,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { parseArgs } from "util";
-import { startClipServer } from "./serve.mjs";
+import { inRemotionDir, startClipServer } from "./serve.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STYLES = ["bold", "bounce", "clean"];
@@ -203,7 +203,7 @@ async function main() {
   });
 
   const browserExecutable = process.env.SHORTS_CHROME || undefined;
-  const browser = await openBrowser("chrome", { browserExecutable });
+  const browser = await inRemotionDir(() => openBrowser("chrome", { browserExecutable }));
 
   const results = [];
   try {

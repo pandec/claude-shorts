@@ -31,7 +31,7 @@ import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import { parseArgs } from "util";
-import { startClipServer } from "./serve.mjs";
+import { inRemotionDir, startClipServer } from "./serve.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = (obj) => console.log(JSON.stringify(obj));
@@ -48,13 +48,13 @@ const USAGE = `Usage:
 
 /** Remotion's Chrome Headless Shell, downloaded on first use with a notice first. */
 async function ensureChrome() {
-  const status = await ensureBrowser({
+  const status = await inRemotionDir(() => ensureBrowser({
     onBrowserDownload: () => {
       log({ action: "browser", status: "downloading",
         note: "First run: downloading Chrome Headless Shell (about 150 MB) once. Set SHORTS_CHROME to use an installed Chrome instead." });
       return { version: null, onProgress: () => {} };
     },
-  });
+  }));
   if (!("path" in status)) die(`No browser available (${status.type}); set SHORTS_CHROME`);
   return status.path;
 }
@@ -95,7 +95,8 @@ async function render(argv) {
   const serveUrl = await bundle({ entryPoint: path.resolve(__dirname, "src/index.ts") });
   log({ action: "bundle", status: "complete", time_sec: Number(((Date.now() - startBundle) / 1000).toFixed(1)) });
   if (!process.env.SHORTS_CHROME) await ensureChrome();
-  const browser = await openBrowser("chrome", { browserExecutable: process.env.SHORTS_CHROME || undefined });
+  const browser = await inRemotionDir(() =>
+    openBrowser("chrome", { browserExecutable: process.env.SHORTS_CHROME || undefined }));
 
   const results = [];
   try {

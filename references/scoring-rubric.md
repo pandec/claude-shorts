@@ -92,11 +92,31 @@ final_score = (hook * 0.30) + (coherence * 0.25) + (emotion * 0.20) + (value * 0
 ## Candidate Selection Guidelines
 
 1. **Target 8-12 candidates** from a typical 30-60 minute video, fewer for short videos — never pad the list with weak segments
-2. **Duration**: 20-60 seconds by default. Clips of 60-180 seconds are allowed (all three platforms accept 3 minutes) when an idea needs the room or the user wants longer shorts; a long clip must hold attention the whole way, so score its weakest stretch, not its best
+2. **Duration** (`clip_length`, the final length after jump cuts): 20-60 seconds by default. `15-35` is a preset for one-idea clips: one claim and its payoff, no setup. Clips of 60-180 seconds are allowed (all three platforms accept 3 minutes) when an idea needs the room or the user wants longer shorts; a long clip must hold attention the whole way, so score its weakest stretch, not its best
 3. **Minimum score threshold**: 60 (below this, skip the segment)
-4. **Diversity**: Don't select 5 segments about the same subtopic
+4. **Diversity**: Don't select 5 segments about the same subtopic. Two clips that land the same point are duplicates even if they are far apart: keep the stronger one
 5. **Spacing**: Prefer segments at least 2 minutes apart in source
 6. **Natural boundaries**: Align start/end with sentence boundaries, not mid-word
+7. **Eligibility**: Skip housekeeping (intros, "like and subscribe", sponsor reads) unless the user asks for it, and moments that need context the clip cannot give
+8. **Leads are not scores**: a replay peak from `moment_leads.txt` says where to look. Score what is said there like any other moment
+
+## Candidate File
+
+Step 4 writes `WORK/candidates.json`; `candidates.py resolve` adds the evidence. Fields:
+
+| Field | Written by | Meaning |
+|-------|------------|---------|
+| `id` | Claude | Stable ID (`c01`, `c02`…); never reused for a different moment |
+| `start`, `end` | Claude | Source seconds from `transcript.txt` |
+| `scores` | Claude | The five dimensions, 0-100 each |
+| `hook_line1`, `hook_line2`, `reason`, `lead` | Claude | Overlay, one-line rationale, optional lead it came from |
+| `score` | script | Weighted score (formula above) |
+| `opener`, `payoff` | script | Exact spoken words at each edge, with `sentence` (index into `transcript.json` `sentences[]`) and `words` (word `i` range) |
+| `word_range` | script | First and last word inside the clip |
+| `status` | script | `candidate`, `duplicate` (with `duplicate_of`) or `below_threshold` |
+| `rank`, `overlaps`, `flags` | script | Order of presentation, time shared with others, edge and length warnings |
+
+A lower-scored candidate is a `duplicate` when it shares at least 25 % of the shorter clip's time with a higher-scored one (`--overlap` changes the share). Unknown fields are kept, so a later review tool can add its own.
 
 ## Hook Text Generation
 
@@ -104,3 +124,5 @@ For each selected segment, write a hook overlay:
 - **Line 1**: 4-8 words, the attention-grabbing statement (white, large)
 - **Line 2**: 3-6 words, context or subtitle (cyan, smaller)
 - Lines should NOT duplicate the first spoken words — they complement the audio
+- Write them in the clip's language
+- After captions and jump cuts (Step 8d), check them again against the final spoken opener and payoff

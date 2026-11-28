@@ -134,7 +134,7 @@ The renderer uses a single universal layout (`remotion/src/styles/layout.ts`): h
 
 ## Clip Length
 
-All three platforms accept vertical clips of at least 3 minutes, so the pipeline allows up to 180 seconds (`snap_boundaries.py --max-duration`, `validate.sh --max-duration`). Limits change and vary by account; check the app if a longer upload is rejected. Shorter still tends to perform better: the default candidate length is 20-60 seconds.
+All three platforms accept vertical clips of at least 3 minutes, so the pipeline allows up to 180 seconds (`snap_boundaries.py --max-duration`, `validate.sh --max-duration`). Limits change and vary by account; check the app if a longer upload is rejected. Shorter still tends to perform better: the default candidate length is 20-60 seconds, and `15-35` is a preset for one-idea clips. Both apply to the final length, after jump cuts.
 
 ## Audio Normalization
 
@@ -148,6 +148,8 @@ All exports normalize audio to -14 LUFS (EBU R128) using FFmpeg's `loudnorm` fil
 - `LRA=11` — loudness range (dynamic variation allowed)
 
 The FFmpeg commands above show the single-pass form for brevity; `export.sh` substitutes the measured two-pass filter.
+
+`validate.sh` measures every export again (EBU R128 integrated loudness and true peak, `ebur128=peak=true`). AAC encoding moves the values slightly, so it warns only when loudness is more than 1.5 LU from -14 LUFS or the true peak is above -0.5 dBTP. It fails a file whose audio is silent or whose audio and video streams differ in length by more than 0.3 s.
 
 ## NVENC Encoding Notes
 

@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # Post-export validation for shorts.
-# Usage: bash scripts/validate.sh --output-dir DIR [--max-duration SECONDS]
-# Output: JSON with pass/fail per file, issues[], and summary
+# Usage: bash scripts/validate.sh --output-dir DIR [--max-duration SECONDS] [--report FILE]
+#   --report  also write the JSON to FILE (read by review_page.py)
+# Output: JSON with pass/fail per file, issues[] (fail), warnings[] (check by
+# ear), loudness, and a summary.
 set -uo pipefail
+# Decimal points in ffmpeg/awk output and arithmetic, whatever the user's locale.
+export LC_ALL=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
 OUTPUT_DIR=""
+REPORT=""
 MIN_DURATION=3
 # 180 s is accepted by YouTube Shorts, Instagram Reels and TikTok alike.
 MAX_DURATION=180
@@ -17,6 +22,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --output-dir) OUTPUT_DIR="$2"; shift 2 ;;
         --max-duration) MAX_DURATION="$2"; shift 2 ;;
+        --report) REPORT="$2"; shift 2 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
@@ -27,6 +33,15 @@ fi
 if [ ! -d "$OUTPUT_DIR" ]; then
     jq -n --arg d "$OUTPUT_DIR" '{pass:false, error:("Output directory not found: " + $d)}'; exit 1
 fi
+
+# Loudness target of export.sh (-14 LUFS, -1 dBTP). AAC encoding moves the
+# measured values a little, so only larger deviations are flagged.
+TARGET_LUFS=-14
+LUFS_TOLERANCE=1.5
+MAX_TRUE_PEAK=-0.5
+# Audio and video stream lengths may differ by AAC padding; more is a sync or
+# truncation problem.
+MAX_STREAM_GAP=0.3
 
 # Upload size limits (bytes)
 LIMIT_YT=$((256 * 1024 * 1024))
@@ -42,14 +57,16 @@ for file in "$OUTPUT_DIR"/short_*.mp4; do
     case "$file" in *.partial.mp4) continue ;; esac
     TOTAL=$((TOTAL + 1))
     ISSUES=()
+    WARNINGS=()
+    lufs=""; true_peak=""
     name="$(basename "$file")"
 
     probe="$(ffprobe -v error -print_format json -show_format -show_streams "$file" 2>/dev/null)" || probe='{}'
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$probe" || probe='{}'
-    read -r width height vcodec acodec duration < <(jq -r '
+    read -r width height vcodec acodec duration vdur adur < <(jq -r '
         ([.streams[]? | select(.codec_type=="video")][0] // {}) as $v
         | ([.streams[]? | select(.codec_type=="audio")][0] // {}) as $a
-        | "\($v.width // 0) \($v.height // 0) \($v.codec_name // "none") \($a.codec_name // "none") \(.format.duration // 0)"
+        | "\($v.width // 0) \($v.height // 0) \($v.codec_name // "none") \($a.codec_name // "none") \(.format.duration // 0) \($v.duration // "none") \($a.duration // "none")"
     ' <<<"$probe")
 
     if [ "$vcodec" = "none" ]; then
@@ -66,11 +83,31 @@ for file in "$OUTPUT_DIR"/short_*.mp4; do
     if [ "$acodec" = "none" ]; then
         ISSUES+=("No audio track found")
     else
-        mean_vol="$(ffmpeg -nostdin -hide_banner -nostats -i "$file" -vn -af volumedetect -f null - 2>&1 \
-            | sed -n 's/.*mean_volume: \(-\{0,1\}[0-9.]*\) dB.*/\1/p' | head -1)"
-        if [ -n "$mean_vol" ] && awk -v v="$mean_vol" 'BEGIN {exit !(v <= -60)}'; then
-            ISSUES+=("Audio appears silent (mean volume: ${mean_vol} dB)")
+        # EBU R128 summary: integrated loudness (I) and true peak.
+        read -r lufs true_peak < <(ffmpeg -nostdin -hide_banner -nostats -i "$file" -vn \
+            -af ebur128=peak=true -f null - 2>&1 \
+            | awk '/Summary:/ {s = 1} s && $1 == "I:" {i = $2} s && $1 == "Peak:" {p = $2}
+                   END {print (i == "" ? "none" : i), (p == "" ? "none" : p)}')
+        if ! awk -v v="$lufs" 'BEGIN {exit !(v ~ /^-?[0-9.]+$/)}'; then
+            ISSUES+=("Audio loudness could not be measured")
+            lufs=""; true_peak=""
+        elif awk -v v="$lufs" 'BEGIN {exit !(v <= -60)}'; then
+            ISSUES+=("Audio appears silent (${lufs} LUFS)")
+        else
+            if awk -v v="$lufs" -v t="$TARGET_LUFS" -v tol="$LUFS_TOLERANCE" \
+                'BEGIN {d = v - t; exit !(d > tol || d < -tol)}'; then
+                WARNINGS+=("Loudness ${lufs} LUFS is off the ${TARGET_LUFS} LUFS target by more than ${LUFS_TOLERANCE} LU")
+            fi
+            if awk -v p="$true_peak" -v m="$MAX_TRUE_PEAK" 'BEGIN {exit !(p ~ /^-?[0-9.]+$/ && p > m)}'; then
+                WARNINGS+=("True peak ${true_peak} dBTP is above ${MAX_TRUE_PEAK} dBTP (target -1): may clip after platform transcoding")
+            fi
         fi
+        awk -v p="$true_peak" 'BEGIN {exit !(p ~ /^-?[0-9.]+$/)}' || true_peak=""
+    fi
+
+    if [ "$vcodec" != "none" ] && [ "$acodec" != "none" ] && [ "$vdur" != "none" ] && [ "$adur" != "none" ] \
+        && awk -v a="$adur" -v v="$vdur" -v m="$MAX_STREAM_GAP" 'BEGIN {d = a - v; exit !(d > m || d < -m)}'; then
+        ISSUES+=("Audio is $(awk -v a="$adur" 'BEGIN {printf "%.2f", a}')s but video is $(awk -v v="$vdur" 'BEGIN {printf "%.2f", v}')s: out of sync or truncated")
     fi
 
     if awk -v d="$duration" -v lo="$MIN_DURATION" -v hi="$MAX_DURATION" 'BEGIN {exit !(d < lo || d > hi + 0.5)}'; then
@@ -94,21 +131,33 @@ for file in "$OUTPUT_DIR"/short_*.mp4; do
         FAILED=$((FAILED + 1))
         issues_json="$(printf '%s\n' "${ISSUES[@]}" | jq -R . | jq -s .)"
     fi
+    if [ ${#WARNINGS[@]} -eq 0 ]; then
+        warnings_json='[]'
+    else
+        warnings_json="$(printf '%s\n' "${WARNINGS[@]}" | jq -R . | jq -s .)"
+    fi
 
     RESULTS="$(jq -c --arg file "$name" --arg platform "$platform" --arg dur "$duration" \
-        --arg size "$file_size" --argjson issues "$issues_json" \
+        --arg size "$file_size" --arg lufs "$lufs" --arg tp "$true_peak" \
+        --argjson issues "$issues_json" --argjson warnings "$warnings_json" \
         '. + [{file: $file, platform: $platform, pass: ($issues | length == 0),
                duration_sec: ($dur | tonumber | . * 10 | round / 10),
                size_mb: ($size | tonumber / 1048576 | . * 10 | round / 10),
-               issues: $issues}]' <<<"$RESULTS")"
+               integrated_lufs: (if $lufs == "" then null else ($lufs | tonumber) end),
+               true_peak_dbtp: (if $tp == "" then null else ($tp | tonumber) end),
+               issues: $issues, warnings: $warnings}]' <<<"$RESULTS")"
 done
 
 if [ "$TOTAL" -eq 0 ]; then
     jq -n '{pass:false, error:"No short_*.mp4 files found in output directory"}'; exit 1
 fi
 
-jq -n --argjson total "$TOTAL" --argjson failed "$FAILED" --argjson files "$RESULTS" \
+SUMMARY="$(jq -n --argjson total "$TOTAL" --argjson failed "$FAILED" --argjson files "$RESULTS" \
     '{action: "validate", pass: ($failed == 0), total: $total, passed: ($total - $failed),
-      failed: $failed, files: $files}'
+      failed: $failed, warned: ([$files[] | select(.warnings | length > 0)] | length), files: $files}')"
+echo "$SUMMARY"
+if [ -n "$REPORT" ]; then
+    printf '%s\n' "$SUMMARY" > "$REPORT" || echo "validate: cannot write report $REPORT" >&2
+fi
 
 [ "$FAILED" -eq 0 ]

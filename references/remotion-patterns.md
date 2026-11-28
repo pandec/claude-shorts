@@ -92,38 +92,19 @@ Spring values guide:
 - `stiffness > 150`: Fast, snappy
 - `stiffness < 100`: Slow, gentle
 
-## @remotion/captions API
+## Caption pages
 
-```ts
-import { createTikTokStyleCaptions } from "@remotion/captions";
+`src/hooks/useCaptionPages.ts` groups the word captions (`{text, startMs, endMs,
+emphasis?}`, clip-local ms) into pages; every caption style uses it:
 
-// Input captions format
-type Caption = {
-  text: string;
-  startMs: number;
-  endMs: number;
-  timestampMs: null;   // required field, always null for our use
-  confidence: null;     // required field, always null for our use
-};
+- A word joins the current page while it starts within the style's combine window
+  of the page start (Bold 800 ms, Bounce 600 ms, Clean 1500 ms).
+- A pause of 400 ms or more after the page's last word always starts a new page.
+- A page stays on screen 120 ms after its last word ends, but never overlaps the
+  next page.
 
-// Create pages (groups of words)
-const { pages } = createTikTokStyleCaptions({
-  captions: remotionCaptions,
-  combineTokensWithinMilliseconds: 800, // adjust per style
-});
-
-// Page structure
-type TikTokPage = {
-  text: string;       // Combined text of all tokens
-  startMs: number;    // Start time of first token
-  durationMs: number; // Duration until end of last token
-  tokens: Array<{
-    text: string;
-    fromMs: number;
-    toMs: number;
-  }>;
-};
-```
+Each token's font size comes from `fittedSize()` in `styles/fonts.ts`: the word is
+measured with the real font and shrinks only if it is wider than the safe area.
 
 ## calculateMetadata for Dynamic Duration
 
@@ -191,12 +172,13 @@ When rendering headless, `clipSrc` must be an `http://` URL. Remotion's renderer
 `VideoFrame.tsx` supports three layouts, chosen by `compute_reframe.py`:
 
 - `fill` — one crop covers the frame; `cropKeyframes` pans it (face or cursor tracking)
-- `framed` — zoomed crop inset near the top over a blurred copy of the video (or black)
+- `framed` — zoomed crop inset near the top over a blurred copy of the video (or black); a crop too tall for the space below the inset top (a tall screen recording) is scaled down whole and centred
 - `split` — two stacked crops from the same source, one per speaker; only the first is unmuted
 
 Safe-zone constants shared by captions and the hook overlay live in `styles/layout.ts`.
 
 ## Browser
 
-Remotion downloads Chrome Headless Shell on first use (`npx remotion browser ensure`).
+Remotion downloads Chrome Headless Shell on first use; `setup.sh` pre-downloads it
+(`./node_modules/.bin/remotion browser ensure` in `remotion/`).
 Set `SHORTS_CHROME` to render with an already-installed Chrome/Chromium instead.

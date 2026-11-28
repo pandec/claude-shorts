@@ -40,7 +40,7 @@ for tool in ffmpeg ffprobe; do
 done
 
 if ! command -v node &>/dev/null; then
-    ERRORS+=("Node.js not found — $(shorts_install_hint nodejs npm)")
+    ERRORS+=("Node.js not found — $(shorts_install_hint nodejs)")
 else
     NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
     if [ "$NODE_MAJOR" -lt 20 ]; then

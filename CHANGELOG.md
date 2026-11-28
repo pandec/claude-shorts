@@ -1,13 +1,28 @@
 # Changelog
 
-## Unreleased
+## Unreleased (v3.0.0)
+
+Re-run `bash install.sh`: setup now needs bun, builds the skill's own venv, and adds MLX on Apple Silicon.
 
 ### Fixed
-- **A hostile video title could run shell commands.** URL downloads were named after the video title, and SKILL.md put paths in double quotes, where the shell expands `$(...)`. Downloads now go through `fetch_source.sh` to `yt-<id>.mp4` (`--restrict-filenames`, `--no-playlist`, H.264 preferred) under the work root, SKILL.md single-quotes user paths, and `allowed-tools` pre-approves only the skill's own scripts and its work/output/profile directories instead of all of Bash.
+- **A hostile video title could run shell commands.** URL downloads were named after the video title, and SKILL.md put paths in double quotes, where the shell expands `$(...)`. Downloads now go through `fetch_source.sh` to `yt-<id>.mp4` (`--restrict-filenames`, H.264 preferred) under the work root, SKILL.md single-quotes user paths, and `allowed-tools` pre-approves only the skill's own scripts and its work/output/profile directories instead of all of Bash.
+- **A playlist or channel URL downloaded every video.** `fetch_source.sh` now takes only the first one and says so in `note`.
+- **Permission prompts after the first reply.** Claude Code clears the `allowed-tools` grant at the user's next message. SKILL.md and compose mode now ask every question with AskUserQuestion, which keeps the turn; `references/options-and-troubleshooting.md` gives persistent allow rules.
+- **Transcription broke with PyAV 19** (pinned `av<19`; preflight checks it). Word times now stay on the source clock when the audio starts late, and the last word never ends past the media.
+- **Jump cuts** rejected clips whose audio starts late. Cuts now keep the clip clock, an interrupted run is completed on the next run, and a word that stays, or one Claude replaced, is never cut into.
+- **Boundary snapping** treats `--max-duration` as a hard limit (the last whole word inside it when no sentence end fits), keeps the approved times of a segment without speech, and reports segments that share footage.
+- **Captions** could stay up through pauses and run past the safe area. Pages now break at pauses of 400 ms or more, hold 120 ms after the last word, and long words shrink to fit.
+- **Reframing** lost the speaker at camera cuts and cropped tall screen recordings. Tracking starts again in each shot, podcast layouts survive cuts when both speakers keep their seats, speaker switches need sound, a screen recording without a detectable cursor shows its full width, and a tall one is shown whole.
+- **Candidates** kept stale evidence after a move, dropped short words at the edges, and merged unspaced Japanese sentences.
+- `uninstall.sh` deleted an unpacked checkout at the skill path and, with `--all`, could delete a whole custom `SHORTS_TMP`; it now keeps any source checkout and deletes only the work directories the skill marked (downloads included). `uninstall.ps1` parses again.
+- Decimal commas in some locales broke shell arithmetic and FFmpeg filters (`LC_ALL=C`); `fetch_source.sh --dir` without a value looped forever.
 - SKILL.md asked six questions in a call limited to four; it now asks at most four, then music, b-roll and credit only when they apply.
 - Python commands in SKILL.md relied on Claude substituting the venv interpreter; they now run through `scripts/py.sh`, which always uses it.
 
 ### Added
+- **Compose mode** (`references/compose.md`, `compose_storyboard.py`, `remotion/compose.mjs`): motion-graphics reels from a JSON storyboard and a brand theme (titles, kinetic text, counting numbers, lists, website screenshots, pictures, quotes, outro), with website screenshots, scene contact sheets, and the same export, validation and review steps. `validate.sh --allow-silent` accepts reels without music. Example in `examples/compose/`.
+- **MLX transcription** on Apple Silicon (default there; several times faster than the CPU), `--device mps` for CTranslate2's Apple GPU backend, and `--cpu-threads` (default: cores, at most 12). The transcript reports `language_probability`.
+- **Language-aware hesitations**: English "um/uh/erm" and Polish "yyy/eee" are removed automatically.
 - **Candidate evidence** (`candidates.py resolve`): `WORK/candidates.json` keeps every candidate with a stable ID, scores, the exact spoken opener and payoff with sentence and word IDs, and a duplicate status; overlapping picks are removed before the table.
 - **Final-cut check** (`candidates.py final`): after captions and jump cuts, the hook overlay, upload copy and clip length are checked against the final spoken opener and payoff.
 - **Clip length preset** `15-35` for one-idea clips, applied to the final length.
@@ -15,10 +30,14 @@
 - **Review page** (`review_page.py`): `OUT/review.html` with a player per export, source range, score, hook, validation, QA notes and copy buttons; `--csv` also writes `OUT/posting.csv` for handing a batch to someone else.
 - **Loudness validation**: `validate.sh` measures integrated loudness and true peak of each export, warns on deviations from -14 LUFS / -1 dBTP, fails on audio/video length mismatch, and can write its report to a file (`--report`).
 - **Replay leads** (`youtube_leads.py`, opt-in): YouTube "most replayed" peaks mapped to transcript lines in `WORK/moment_leads.txt`, read as leads in Step 4 and never scored.
-- SKILL.md "Changing a finished run" table: which step to restart from for copy, hook, style, caption, layout, timing and music edits.
+- SKILL.md runs long downloads, transcriptions and renders in the background or with a long timeout, and reports progress.
+- "Changing a finished run" table: which step to restart from for copy, hook, style, caption, layout, timing and music edits.
+- Tests for transcription, the shell entry points and compose mode; CI runs a real tiny-model transcription and a PowerShell parse check.
 
 ### Changed
-- B-roll and music instructions moved from SKILL.md to `references/broll-and-music.md`; the profile template moved to `references/options-and-troubleshooting.md`.
+- **Setup** uses uv with Python 3.13 when available, rebuilds a venv whose Python has gone, builds the skill's own `~/.shorts-skill` instead of reusing `~/.video-skill`, and tells you to set `SHORTS_VENV` in Claude Code's `env` for a custom path. Remotion packages install with bun (`bun.lock`; `package-lock.json` removed).
+- The repository validates as a Claude Code plugin (skill `shorts:shorts`).
+- B-roll and music instructions moved from SKILL.md to `references/broll-and-music.md`; the profile template, reframing details and the change table moved to `references/options-and-troubleshooting.md`.
 
 ## v2.0.0
 

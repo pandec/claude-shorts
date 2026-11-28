@@ -7,8 +7,9 @@ and hand it to the same export, validation and review steps as the clip pipeline
 
 Version 1 has no voice. A reel is silent or has a music bed.
 
-`ROOT` is the skill directory. Put user-supplied paths in single quotes, as in
-SKILL.md.
+`ROOT` is the skill directory. The SKILL.md rules for commands and questions apply
+here too: single-quote user-supplied paths, one script per Bash call, and every
+question through AskUserQuestion, so the run keeps its pre-approval.
 
 ## Rules
 
@@ -39,8 +40,9 @@ SKILL.md.
 ### 1. Brief and sources
 
 Read the brief. Find the brand's source copy and list the facts the reels may use.
-Agree with the user on the number of reels, their length (15–45 s is typical) and
-each reel's single message. Ask whether there is music.
+Then propose the number of reels, their length (15–45 s is typical) and each reel's
+single message, and confirm them with AskUserQuestion in one call, together with
+the music question (a track the user owns or licensed, or none).
 
 ### 2. Screenshots (only for screenshot scenes)
 
@@ -54,8 +56,8 @@ the whole page for a scroll; without it, one screen. For a desktop view in the
 browser frame use `--width 1280 --height 800 --scale 1.5`. Pages run with reduced
 motion so intro animations do not block the content (`--motion` turns that off);
 `--wait 2000` gives slow pages more time. A local site can also be served first
-(`python3 -m http.server`) and shot over `http://127.0.0.1:PORT/`. Read the PNG to
-check it before using it.
+(`python3 -m http.server`, which asks for permission) and shot over
+`http://127.0.0.1:PORT/`. Read the PNG to check it before using it.
 
 ### 3. Storyboards
 
@@ -97,8 +99,8 @@ Read each `WORK/qa/compose_short_NN.jpg`: one frame per scene, late in the scene
 Check that no text is cut off or overlaps, accents fall on the right words, long
 words did not shrink a headline to a small size (shorten it or add `\n`), the
 screenshot shows the part of the page you meant, and pictures are not cropped
-badly (`focus`). For motion, take frames with ffmpeg at the scene boundaries the
-`prepare` output lists. Fix the storyboard and repeat Steps 4–6 (`--only N`). Write
+badly (`focus`). For motion, take frames with ffmpeg (it asks for permission) at the scene
+boundaries the `prepare` output lists. Fix the storyboard and repeat Steps 4–6 (`--only N`). Write
 one line per reel to `WORK/qa/notes.json`.
 
 ### 7. Music (optional)

@@ -1,6 +1,6 @@
 # User Guide
 
-How to use the optional features and tune the results. You normally just talk to Claude (`/shorts my-video.mp4`) and answer its questions; the commands shown here are what it runs for you, and what you can ask it to change.
+How to use the optional features and tune the results. You normally just talk to Claude (`/shorts my-video.mp4`) and answer its questions, which it asks in dialogs; the commands shown here are what it runs for you, and what you can ask it to change.
 
 Paths: `ROOT` is the skill directory (`~/.claude/skills/shorts`), `WORK` is the per-video work directory that preflight prints.
 
@@ -10,6 +10,8 @@ Paths: `ROOT` is the skill directory (`~/.claude/skills/shorts`), `WORK` is the 
 2. Claude transcribes, looks at the video, and shows a table of candidate clips. Each shows its exact first and last spoken line, so you know where it starts and ends without watching.
 3. You pick clips and answer a few questions: caption style, platform, jump cuts, and (if you use them) music, b-roll and source credit.
 4. Claude cuts, captions, reframes, renders, checks frames of the result, and exports to `./shorts/<video-name>/`, with upload copy and a review page.
+
+Long steps (a download, the transcription of a long video, a batch of renders) run in the background or with a long timeout; Claude says what is running and reports when each part is done.
 
 Things you can say at any point: "start c02 three seconds earlier", "re-analyze, I want more technical moments", "shorter clips, 15 to 35 seconds", "use the clean style instead", "make clip 3 a split-screen", "undo the jump cuts on clip 1".
 
@@ -37,8 +39,8 @@ For a YouTube URL you can ask for "replay leads". Claude then reads YouTube's "m
 
 Removes long pauses and filler words from the video itself.
 
-- **What gets cut:** pauses longer than 0.5 s (shortened to 0.2 s), "um/uh" sounds, and any filler or false start Claude marks during caption review.
-- **What never gets cut:** audio belonging to a word that stays.
+- **What gets cut:** pauses longer than 0.5 s (shortened to 0.2 s), hesitation sounds (English "um/uh", Polish "yyy/eee"), and any filler or false start Claude marks during caption review.
+- **What never gets cut:** audio belonging to a word that stays, including a word Claude corrected.
 - **When to say no:** screen recordings and demos (silent stretches usually show something happening) and videos with background music already in them (each cut is audible in the music).
 
 | You want | Ask for / flag |
@@ -66,7 +68,9 @@ When both people fit in one vertical crop, they are framed together. When they a
 | **split** | Both people stacked, one per half, captions across the middle | `--podcast-layout split` |
 | **single** | Stays on the main speaker | `--podcast-layout single` |
 
-The default (`auto`) uses **switch** when it can tell who is speaking and **split** otherwise. Speaker detection watches mouth movement, so it struggles when a face is small, turned away, covered by a microphone, or when both people talk over each other. If the cutting looks wrong or restless, ask for split-screen.
+The default (`auto`) uses **switch** when it can tell who is speaking and **split** otherwise. Speaker detection watches mouth movement while there is sound, so it struggles when a face is small, turned away, covered by a microphone, or when both people talk over each other. If the cutting looks wrong or restless, ask for split-screen.
+
+When the video itself cuts between cameras, these layouts stay only if both people keep their seats in every shot. Otherwise each shot follows the face it shows, and Claude tells you the layout you asked for was not possible.
 
 ## B-roll
 
@@ -99,7 +103,7 @@ Only use music you have the rights to. Platforms mute or block videos with unlic
 
 ## Captions
 
-Three styles: **bold** (all caps, yellow highlight on the spoken word), **bounce** (big, colourful, one or two words at a time), **clean** (sentence case, subtle).
+Three styles: **bold** (all caps, yellow highlight on the spoken word), **bounce** (big, colourful, one or two words at a time), **clean** (sentence case, subtle). In every style a pause clears the caption, and a long word is set smaller rather than running off the screen.
 
 During caption review Claude fixes mis-heard names and jargon, removes fillers, and marks a few key words per sentence for an accent colour. You can steer this: "spell it OmniRoute", "less emphasis", "don't remove 'like', it's how I talk". Give names and jargon up front ("the guest is Priya Raman, the product is OmniRoute") and they will be transcribed correctly in the first place.
 
@@ -120,7 +124,9 @@ Keep the work directory and ask for the change; Claude restarts at the first ste
 | "Clean style instead" | Render and export |
 | "Start clip 2 three seconds earlier" | Boundary snapping, clips, captions, jump cuts, framing, render and export |
 
-The full table is in SKILL.md under "Changing a finished run".
+The full table is in [references/options-and-troubleshooting.md](../references/options-and-troubleshooting.md#changing-a-finished-run).
+
+A change you ask for in chat after the run can show permission prompts: the skill's pre-approval ends at your next chat message. To avoid them, add the allow rules under "Permission prompts" in the same file to `~/.claude/settings.json`.
 
 ## Style profile
 
@@ -150,7 +156,9 @@ Claude offers to create or update it at the end of a run. Say "ignore my profile
 
 | Situation | What to do |
 |-----------|------------|
-| No NVIDIA GPU, long video | `--model small` for transcription (faster, less accurate) |
+| Apple Silicon Mac | Nothing to do: transcription runs on the GPU with MLX |
+| Intel Mac or no NVIDIA GPU, long video | `--model small` for transcription (faster, less accurate) |
+| Wrong language detected | Name it: `--language pl` |
 | Best possible transcript | `--model large-v3` |
 | 60 fps source, slow renders | `render.mjs --fps 30` halves render time |
 | Re-render one clip | `render.mjs --only 3` |
@@ -165,5 +173,9 @@ Claude offers to create or update it at the end of a run. Say "ignore my profile
 | Work files, transcript cache | `~/.cache/claude-shorts/<video>-<hash>/` (`SHORTS_TMP`) |
 | Style profile | `~/.config/claude-shorts/profile.md` (`SHORTS_PROFILE`) |
 | Python environment | `~/.shorts-skill/` (`SHORTS_VENV`) |
+
+## Reels from a brief (compose mode)
+
+With no source video, give Claude a brief instead: "three 30-second reels for our pricing page, copy in ./site/pricing.md". It finds the facts in your copy (it never invents claims, numbers or quotes), agrees the reels with you, writes a storyboard per reel, and renders animated titles, numbers, lists, website screenshots and pictures in your brand's colours and fonts. The result goes through the same export, validation and review page. The format and the brand theme file are described in [references/compose.md](../references/compose.md); [examples/compose/](../examples/compose/) has a complete example.
 
 More flags and fixes for common failures: [references/options-and-troubleshooting.md](../references/options-and-troubleshooting.md).

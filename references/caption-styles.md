@@ -1,6 +1,10 @@
 # Caption Styles — Visual Specifications
 
-Three premium caption presets for different content tones. Each uses `@remotion/captions` createTikTokStyleCaptions() for word-level timing.
+Three caption presets for different content tones. All three page and time words the
+same way (`remotion/src/hooks/useCaptionPages.ts`): a page collects the words that
+start within the style's combine window, a pause of 400 ms or more starts a new
+page, and a page stays 120 ms after its last word. Each word is measured with its
+font and shrinks only if it would run past the safe area.
 
 ## Bold Style
 
@@ -9,7 +13,7 @@ Best for: Business, education, motivation, "guru" content.
 | Property | Value |
 |----------|-------|
 | Font | Montserrat Bold (800 weight) |
-| Font Size | 72px |
+| Font Size | 72px (smaller for a word that would not fit) |
 | Text Transform | UPPERCASE |
 | Words Per Page | 2-3 |
 | Combine Window | 800ms |
@@ -19,7 +23,7 @@ Best for: Business, education, motivation, "guru" content.
 | Text Shadow | 3px solid black outline (all 4 directions) |
 | Position | Bottom: 440px from bottom edge (see Caption Positioning) |
 | Animation | Pop-in spring: {mass:1, damping:12, stiffness:200} |
-| Timing | Page appears at first word, disappears after last word |
+| Timing | Page appears at its first word, disappears 120 ms after its last word |
 
 **Visual reference**: All caps, word-by-word yellow highlight, bold pop-in entrance.
 
@@ -35,7 +39,7 @@ Best for: Entertainment, reactions, challenges, high-energy content.
 | Property | Value |
 |----------|-------|
 | Font | Bangers (Google Fonts, OFL) |
-| Font Size | 84px |
+| Font Size | 84px (smaller for a word that would not fit) |
 | Text Transform | UPPERCASE |
 | Words Per Page | 1-2 |
 | Combine Window | 600ms |
@@ -65,7 +69,7 @@ Best for: Professional, interviews, calm content, podcasts.
 | Property | Value |
 |----------|-------|
 | Font | Inter Bold (700 weight) |
-| Font Size | 56px |
+| Font Size | 56px (smaller for a word that would not fit) |
 | Text Transform | None (preserves original case) |
 | Words Per Page | 3-5 |
 | Combine Window | 1500ms |

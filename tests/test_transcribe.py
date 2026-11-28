@@ -55,6 +55,17 @@ def test_word_running_past_the_end_is_clamped():
     assert (words[0]["start"], words[0]["end"]) == (1.8, 2.0)
 
 
+def test_word_clamped_to_fractional_millisecond_end_can_be_snapped():
+    import snap_boundaries
+
+    duration = 2.0006
+    words = transcribe.clean_word_times([w("end.", 1.9, 2.05)], duration=duration)
+    assert_invariants(words, duration=duration)
+    start, end, first, last, _ = snap_boundaries.snap_segment(
+        words, {"start": 1.8, "end": duration}, duration, 0, 10)
+    assert (first, last) == (0, 0) and end <= duration
+
+
 def test_messy_input_always_satisfies_the_invariants():
     import random
 

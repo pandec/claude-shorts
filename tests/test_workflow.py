@@ -54,8 +54,8 @@ def run_cli(module, *argv):
 
 # --- candidates.py ------------------------------------------------------------
 
-def resolve(tmp_path, cands, *extra):
-    transcript = make_transcript(SENTENCES)
+def resolve(tmp_path, cands, *extra, transcript=None):
+    transcript = transcript or make_transcript(SENTENCES)
     (tmp_path / "transcript.json").write_text(json.dumps(transcript))
     path = tmp_path / "candidates.json"
     path.write_text(json.dumps({"candidates": cands}))
@@ -122,6 +122,32 @@ def test_resolve_rejects_duplicate_ids(tmp_path):
     assert proc.returncode != 0 and "duplicate id c01" in proc.stderr
 
 
+def test_resolve_includes_short_words_at_both_edges(tmp_path):
+    words = [{"i": i, "text": text, "start": a, "end": b, "prob": 0.9} for i, (text, a, b) in
+             enumerate([(" I", 1.0, 1.03), (" know.", 1.03, 1.5), (" Yes", 2.0, 2.4), (" ok.", 2.4, 2.43)])]
+    sents = [{"start": 1.0, "end": 1.5, "first_word": 0, "last_word": 1, "text": "I know."},
+             {"start": 2.0, "end": 2.43, "first_word": 2, "last_word": 3, "text": "Yes ok."}]
+    transcript = {"language": "en", "sentences": sents, "words": words}
+    data, _, _ = resolve(tmp_path, [{"id": "c01", "start": 1.0, "end": 2.43, "score": 70}],
+                         "--clip-length", "1-60", transcript=transcript)
+    c = data["candidates"][0]
+    assert c["word_range"] == [0, 3]
+    assert (c["opener"]["text"], c["payoff"]["text"]) == ("I know.", "Yes ok.")
+
+
+def test_resolve_again_after_moving_into_silence_drops_old_evidence(tmp_path):
+    t = make_transcript(SENTENCES, pause_before={4: 10})
+    s3, s4 = t["sentences"][3], t["sentences"][4]
+    cand = {"id": "c01", "start": s3["start"], "end": s3["end"], "scores": SCORES}
+    data, _, _ = resolve(tmp_path, [cand], "--clip-length", "1-60", transcript=t)
+    assert data["candidates"][0]["opener"]
+    moved = dict(data["candidates"][0], start=s3["end"] + 1, end=s4["start"] - 1)
+    data, summary, _ = resolve(tmp_path, [moved], "--clip-length", "1-60", transcript=t)
+    c = data["candidates"][0]
+    assert not {"word_range", "opener", "payoff"} & set(c)
+    assert "no transcript words in range" in c["flags"] and "opener" not in summary["candidates"][0]
+
+
 def test_parse_length():
     assert candidates.parse_length("15–35 s") == (15.0, 35.0)
     with pytest.raises(ValueError):
@@ -131,7 +157,7 @@ def test_parse_length():
 def test_final_reports_opener_payoff_and_length(tmp_path):
     segs = {"segments": [{"id": 1, "start": 10.0, "end": 50.0, "render_duration": 38.2,
                           "hook_line1": "Hook"}, {"id": 2, "start": 0, "end": 20}]}
-    caps = {"version": 2, "by_segment": {"1": [{"text": w} for w in
+    caps = {"version": 2, "by_segment": {"1": [{"text": " " + w} for w in
                                                "Nobody tells you this. It costs money. Ship less.".split()]}}
     (tmp_path / "s.json").write_text(json.dumps(segs))
     (tmp_path / "c.json").write_text(json.dumps(caps))
@@ -141,6 +167,17 @@ def test_final_reports_opener_payoff_and_length(tmp_path):
     assert out[0]["opener"] == "Nobody tells you this." and out[0]["payoff"] == "Ship less."
     assert any("38.2" in f for f in out[0]["flags"])
     assert "no captions for this segment" in out[1]["flags"]
+
+
+def test_final_keeps_unspaced_japanese_sentences_apart(tmp_path):
+    segs = {"segments": [{"id": 1, "start": 0, "end": 20}]}
+    caps = {"by_segment": {"1": [{"text": t} for t in ["最初", "です。", "最後", "です。"]]}}
+    (tmp_path / "s.json").write_text(json.dumps(segs))
+    (tmp_path / "c.json").write_text(json.dumps(caps))
+    proc = run_cli("candidates.py", "final", "--segments", str(tmp_path / "s.json"),
+                   "--captions", str(tmp_path / "c.json"))
+    out = json.loads(proc.stdout)["segments"][0]
+    assert (out["opener"], out["payoff"]) == ("最初です。", "最後です。")
 
 
 # --- youtube_leads.py -----------------------------------------------------------
@@ -282,6 +319,74 @@ def test_sidecar_sections_skip_preamble_and_empty(tmp_path):
 def test_py_sh_rejects_anything_but_a_bundled_script(arg):
     proc = subprocess.run(["bash", os.path.join(SCRIPTS, "py.sh"), arg], capture_output=True, text=True)
     assert proc.returncode == 2 and json.loads(proc.stdout)["pass"] is False
+
+
+# --- Shell entry points with a fake HOME ------------------------------------------
+
+def stub(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+
+
+def run_bash(tmp_path, script, *argv, **env):
+    clean = {k: v for k, v in os.environ.items()
+             if k not in ("CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME", "SHORTS_TMP", "SHORTS_VENV")}
+    clean.update(HOME=str(tmp_path / "home"), PATH=f"{tmp_path / 'bin'}:{clean['PATH']}", **env)
+    return subprocess.run(["bash", script, *argv], capture_output=True, text=True, env=clean, timeout=20)
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="needs jq")
+def test_py_sh_runs_the_selected_venv(tmp_path):
+    home = tmp_path / "home"
+    for venv in (".shorts-skill", ".video-skill", "custom"):
+        stub(home / venv / "bin" / "python3", f'echo {venv} "$@"')
+    py = os.path.join(SCRIPTS, "py.sh")
+    proc = run_bash(tmp_path, py, "candidates.py", "-x", SHORTS_VENV=str(home / "custom"))
+    assert proc.stdout.split() == ["custom", os.path.abspath(os.path.join(SCRIPTS, "candidates.py")), "-x"]
+    assert run_bash(tmp_path, py, "candidates.py").stdout.split()[0] == ".shorts-skill"
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="needs jq")
+@pytest.mark.parametrize("probe,error", [("", None), ("av<19", "av<19")])
+def test_preflight_warns_about_the_old_shared_venv(tmp_path, probe, error):
+    stub(tmp_path / "home" / ".video-skill" / "bin" / "python3", f"echo '{probe}'")
+    proc = run_bash(tmp_path, os.path.join(SCRIPTS, "preflight.sh"), str(tmp_path / "missing.mp4"),
+                    SHORTS_TMP=str(tmp_path / "cache"))
+    out = json.loads(proc.stdout)
+    assert any("~/.video-skill" in w for w in out["warnings"])
+    assert any(error in e for e in out["errors"]) if error else not any("venv" in e for e in out["errors"])
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="needs jq")
+def test_fetch_source_takes_one_video_and_uninstall_removes_its_downloads(tmp_path):
+    args = tmp_path / "args"
+    stub(tmp_path / "bin" / "yt-dlp", f'printf "%s\\n" "$@" > {args}\n'
+         'echo \'{"id": "abc", "title": "T", "filepath": "/x/yt-abc.mp4", "playlist_id": "PL1"}\'')
+    cache = tmp_path / "cache"
+    fetch = os.path.join(SCRIPTS, "fetch_source.sh")
+    proc = run_bash(tmp_path, fetch, "https://example.com/playlist?list=PL1", SHORTS_TMP=str(cache))
+    out = json.loads(proc.stdout)
+    assert out["input"] == "/x/yt-abc.mp4" and "first video" in out["note"]
+    assert {"--playlist-items", "--max-downloads"} <= set(args.read_text().split())
+    assert (cache / "downloads" / ".claude-shorts-work").is_file()
+
+    proc = run_bash(tmp_path, fetch, "https://example.com/v", "--dir")
+    assert proc.returncode == 1 and "--dir needs" in json.loads(proc.stdout)["error"]
+
+    proc = run_bash(tmp_path, os.path.join(ROOT, "uninstall.sh"), "--all", SHORTS_TMP=str(cache),
+                    CLAUDE_CONFIG_DIR=str(tmp_path / "claude"))
+    assert proc.returncode == 0, proc.stderr
+    assert cache.is_dir() and not (cache / "downloads").exists()
+
+
+def test_uninstall_keeps_an_unpacked_checkout_at_the_skill_path(tmp_path):
+    skill = tmp_path / "claude" / "skills" / "shorts"
+    (skill / "scripts").mkdir(parents=True)
+    shutil.copy(os.path.join(ROOT, "uninstall.sh"), skill)
+    shutil.copy(os.path.join(SCRIPTS, "lib.sh"), skill / "scripts")
+    proc = run_bash(tmp_path, str(skill / "uninstall.sh"), CLAUDE_CONFIG_DIR=str(tmp_path / "claude"))
+    assert proc.returncode == 0 and "Kept" in proc.stdout and (skill / "uninstall.sh").is_file()
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("jq")), reason="needs ffmpeg and jq")

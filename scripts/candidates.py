@@ -38,7 +38,8 @@ DEFAULT_LENGTH = "20-60"
 EDGE_SLACK = 0.3
 # Cap for opener/payoff text in the summary, in words.
 MAX_EVIDENCE_WORDS = 20
-SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*$")
+# Same sentence ends as transcribe.py.
+SENTENCE_END = re.compile(r"[.?!…。？！][\"'”’)\]]*$")
 
 
 def read_json(path):
@@ -69,7 +70,9 @@ def mmss(seconds):
 
 
 def join_words(words):
-    return " ".join(w["text"].strip() for w in words if w["text"].strip())
+    """Join tokens as the captions show them: each token keeps its own leading
+    space (Whisper style), so unspaced scripts stay unspaced."""
+    return "".join(w["text"] for w in words).strip()
 
 
 def trim(text, limit=MAX_EVIDENCE_WORDS, from_end=False):
@@ -96,7 +99,9 @@ def sentence_index(sentences, word_i):
 def evidence(cand, words, sentences):
     """Exact opener and payoff for a time range, plus edge flags."""
     start, end = float(cand["start"]), float(cand["end"])
-    inside = [w for w in words if w["end"] > start + 0.05 and w["start"] < end - 0.05]
+    # Every fully contained word counts; a partial word needs 50 ms inside.
+    inside = [w for w in words if start <= w["start"] and w["end"] <= end
+              or w["end"] > start + 0.05 and w["start"] < end - 0.05]
     if not inside:
         return None, ["no transcript words in range"]
     first, last = inside[0], inside[-1]
@@ -186,6 +191,8 @@ def cmd_resolve(args):
             flags.append(f"missing scores: {', '.join(missing)}")
         ev, edge_flags = evidence(c, words, sentences)
         flags += edge_flags
+        for key in ("word_range", "opener", "payoff"):
+            c.pop(key, None)  # evidence from an earlier run with other times
         if ev:
             c.update(ev)
         if c["duration"] < lo:
@@ -259,7 +266,7 @@ def split_sentences(tokens):
     sentences, current = [], []
     for t in tokens:
         current.append(t)
-        if SENTENCE_END.search(t):
+        if SENTENCE_END.search(t["text"].strip()):
             sentences.append(current)
             current = []
     if current:
@@ -274,15 +281,15 @@ def cmd_final(args):
     report = []
     for seg in segments:
         sid = str(seg.get("id"))
-        tokens = [c["text"].strip() for c in captions.get(sid, []) if c.get("text", "").strip()]
+        tokens = [c for c in captions.get(sid, []) if c.get("text", "").strip()]
         final = seg.get("render_duration") or (seg["end"] - seg["start"])
         entry = {"id": seg.get("id"), "final_duration": round(final, 1),
                  "hook_line1": seg.get("hook_line1", ""), "hook_line2": seg.get("hook_line2", "")}
         flags = []
         if tokens:
             sents = split_sentences(tokens)
-            entry["opener"] = trim(" ".join(sents[0]))
-            entry["payoff"] = trim(" ".join(sents[-1]), from_end=True)
+            entry["opener"] = trim(join_words(sents[0]))
+            entry["payoff"] = trim(join_words(sents[-1]), from_end=True)
         else:
             flags.append("no captions for this segment")
         if lo is not None and not lo - 0.5 <= final <= hi + 0.5:

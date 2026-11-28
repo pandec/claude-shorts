@@ -224,12 +224,14 @@ def cut_clip(src, dst, keep, fps):
     video_ranges = [(i, first, last) for i, (first, last) in enumerate(frames) if last > first]
     # Freeze the last available frame if the source picture ends before the audio.
     # Cap the padded stream before splitting so FFmpeg never reads an endless tail.
+    # Audio that starts late or has timestamp gaps is padded with silence on the
+    # clip clock (as in transcribe.py) so the keep ranges select the same times.
     last_frame = max(last for _, _, last in video_ranges)
     rate = f"{fps:.10g}"
     parts = [f"[0:v:0]fps={rate}:start_time=0,pad=ceil(iw/2)*2:ceil(ih/2)*2,"
              f"tpad=stop_mode=clone:stop=-1,trim=end_frame={last_frame},split={len(video_ranges)}"
              + "".join(f"[v{i}]" for i, _, _ in video_ranges),
-             f"[0:a:0]asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
+             f"[0:a:0]aresample=async=1:first_pts=0,asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
     video_inputs, audio_inputs = "", ""
     for i, (start, end) in enumerate(keep):
         length = end - start

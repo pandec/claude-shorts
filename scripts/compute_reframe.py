@@ -254,15 +254,37 @@ def switch_speakers(clip_path, left, right, src_w, src_h):
     return entry, confidence
 
 
+def seated_pair(speakers, frames):
+    """(left, right) speakers when both are visible together in at least half
+    of the frames, else None."""
+    if len(speakers) < 2:
+        return None
+    left, right = sorted(speakers[:2], key=lambda s: s["cx"])
+    left_times = {t for t, _ in left["samples"]}
+    together = sum(t in left_times for t, _ in right["samples"]) / len(frames)
+    return (left, right) if together >= 0.5 else None
+
+
+def same_seats_in_every_shot(shots, pair, tolerance=0.12):
+    for shot in shots:
+        local = seated_pair(cluster_speakers(shot), shot)
+        if not local or any(abs(a["cx"] - b["cx"]) > tolerance for a, b in zip(local, pair)):
+            return False
+    return True
+
+
 def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layout="auto"):
     """Reframe talking-head / podcast clips. Returns a dict of entry fields."""
     shots = detect_face_shots(clip_path)
     face_frames = [sample for shot in shots for sample in shot]
     crop_w, crop_h = full_height_crop(src_w, src_h)
     faces_detected = sum(1 for _, faces in face_frames if faces)
+    speakers = cluster_speakers(face_frames)
+    pair = seated_pair(speakers, face_frames) if content_type == "podcast" else None
     # A camera cut invalidates both seat identity and interpolation. Choose the
     # visible subject again within each shot and hold its last crop at the join.
-    if len(shots) > 1:
+    # Podcast speakers who keep their seats in every shot are framed as one shot.
+    if len(shots) > 1 and not (pair and same_seats_in_every_shot(shots, pair)):
         keys = []
         speaker_count = 0
         for shot in shots:
@@ -273,35 +295,37 @@ def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layou
             crop, track = follow_visible(local, speakers, src_w, src_h, local[-1][0])
             track = track or [{"t": 0, "x": crop["x"]}]
             keys.extend({"t": round(start + k["t"], 3), "x": k["x"]} for k in track)
-        return {"strategy": "face-track", "layout": "fill", "crop_mode": "cut",
-                "crop": {"x": keys[0]["x"], "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h},
-                "crop_keyframes": keys, "faces_detected": faces_detected,
-                "speakers": speaker_count, "shots": len(shots)}
+        entry = {"strategy": "face-track", "layout": "fill", "crop_mode": "cut",
+                 "crop": {"x": keys[0]["x"], "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h},
+                 "crop_keyframes": keys, "faces_detected": faces_detected,
+                 "speakers": speaker_count, "shots": len(shots)}
+        if content_type == "podcast" and podcast_layout in ("split", "switch"):
+            entry["note"] = (f"camera cuts move or hide a speaker; {podcast_layout} layout "
+                             "unavailable, following the visible face in each shot")
+        return entry
 
-    speakers = cluster_speakers(face_frames)
     info = {"faces_detected": faces_detected, "speakers": len(speakers)}
-    if content_type == "podcast" and len(speakers) >= 2:
-        left, right = sorted(speakers[:2], key=lambda s: s["cx"])
-        left_times = {t for t, _ in left["samples"]}
-        together = sum(t in left_times for t, _ in right["samples"]) / len(face_frames)
-        if together >= 0.5:
-            span = (right["cx"] - left["cx"]) * src_w + (left["w"] + right["w"]) / 2 * src_w
-            if span <= crop_w * 0.85:
-                middle = (left["cx"] + right["cx"]) / 2
-                crop = {"x": int(clamp(middle * src_w - crop_w / 2, 0, src_w - crop_w)),
-                        "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h}
-                return {"strategy": "two-shot", "layout": "fill", "crop": crop, **info}
-            if podcast_layout in ("auto", "switch"):
-                entry, confidence = switch_speakers(clip_path, left, right, src_w, src_h)
-                if entry is not None:
-                    return {**entry, **info}
-                info["speaker_confidence"] = confidence
-                info["note"] = ("could not tell who is speaking from mouth movement; "
-                                "using split-screen instead")
-            if podcast_layout != "single":
-                panels = split_panels(left, right, src_w, src_h)
-                return {"strategy": "split-speakers", "layout": "split",
-                        "crop": panels[0]["crop"], "panels": panels, **info}
+    if len(shots) > 1:
+        info["shots"] = len(shots)
+    if pair:
+        left, right = pair
+        span = (right["cx"] - left["cx"]) * src_w + (left["w"] + right["w"]) / 2 * src_w
+        if span <= crop_w * 0.85:
+            middle = (left["cx"] + right["cx"]) / 2
+            crop = {"x": int(clamp(middle * src_w - crop_w / 2, 0, src_w - crop_w)),
+                    "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h}
+            return {"strategy": "two-shot", "layout": "fill", "crop": crop, **info}
+        if podcast_layout in ("auto", "switch"):
+            entry, confidence = switch_speakers(clip_path, left, right, src_w, src_h)
+            if entry is not None:
+                return {**entry, **info}
+            info["speaker_confidence"] = confidence
+            info["note"] = ("could not tell who is speaking from mouth movement; "
+                            "using split-screen instead")
+        if podcast_layout != "single":
+            panels = split_panels(left, right, src_w, src_h)
+            return {"strategy": "split-speakers", "layout": "split",
+                    "crop": panels[0]["crop"], "panels": panels, **info}
 
     crop, keyframes = follow_visible(face_frames, speakers, src_w, src_h, duration)
     entry = {"strategy": "face-track" if faces_detected else "center", "layout": "fill",

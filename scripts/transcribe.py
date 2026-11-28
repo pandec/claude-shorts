@@ -34,6 +34,7 @@ Usage:
 import argparse
 import importlib.util
 import json
+import math
 import os
 import platform
 import re
@@ -269,7 +270,8 @@ def clean_word_times(words, duration=None):
     earlier word where the later one starts; words that start at or after the
     end of the media are dropped. Indices `i` are assigned last.
     """
-    limit = int(round(duration * 1000)) if duration else None
+    # Round down: an end past the media duration makes the word unselectable.
+    limit = math.floor(duration * 1000) if duration else None
     out = []
     for w in sorted(words, key=lambda w: w["start"]):  # stable: ties keep token order
         start = max(0, int(round(w["start"] * 1000)))

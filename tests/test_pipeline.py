@@ -475,6 +475,20 @@ def test_cut_encodes_all_frames_on_the_audio_clock(tmp_path, picture):
     assert float(audio["duration"]) == pytest.approx(1.56, abs=0.002)
 
 
+def test_cut_keeps_delayed_audio_on_the_clip_clock(tmp_path):
+    src, dst = tmp_path / "delayed.mp4", tmp_path / "cut.mp4"
+    # Audio starts 2 s into the clip; a beep plays at 5.0-5.5 s on the clip clock.
+    ffmpeg(src, "-f", "lavfi", "-i", "color=s=64x64:r=10:d=8", "-itsoffset", "2",
+           "-f", "lavfi", "-i", "aevalsrc='if(between(t,3,3.5),sin(2*PI*440*t),0)':d=6",
+           "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-c:a", "aac")
+    assert jumpcut.cut_clip(str(src), str(dst), [[0, 3], [4, 8]], 10) is None
+    log = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(dst), "-af",
+                          "silencedetect=noise=-40dB:d=0.2", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    first_sound = float(log.split("silence_end:")[1].split()[0])
+    assert first_sound == pytest.approx(4.0, abs=0.05)
+
+
 def test_failed_audio_verification_preserves_previous_clip(tmp_path):
     src, dst = tmp_path / "source.mp4", tmp_path / "cut.mp4"
     ffmpeg(src, "-f", "lavfi", "-i", "color=s=64x64:r=10:d=4", "-f", "lavfi", "-i",
@@ -750,6 +764,18 @@ def test_separate_face_observations_do_not_create_a_split(monkeypatch):
     monkeypatch.setattr(compute_reframe, "detect_face_shots", lambda _: [frames])
     result = compute_reframe.reframe_faces("fixture", 1920, 1080, 10, "podcast", "split")
     assert result["layout"] == "fill" and "panels" not in result
+
+
+def test_explicit_split_survives_a_cut_when_both_seats_stay(monkeypatch):
+    frames = [(i/2, [face(0.2), face(0.8)]) for i in range(40)]
+    monkeypatch.setattr(compute_reframe, "detect_face_shots", lambda _: [frames[:20], frames[20:]])
+    result = compute_reframe.reframe_faces("fixture", 1920, 1080, 20, "podcast", "split")
+    assert result["layout"] == "split" and len(result["panels"]) == 2 and result["shots"] == 2
+    # A seat that moves at the cut cannot share one static split: report the fallback.
+    moved = frames[:20] + [(t, [face(0.2), face(0.5)]) for t, _ in frames[20:]]
+    monkeypatch.setattr(compute_reframe, "detect_face_shots", lambda _: [moved[:20], moved[20:]])
+    result = compute_reframe.reframe_faces("fixture", 1920, 1080, 20, "podcast", "split")
+    assert result["layout"] == "fill" and "split layout unavailable" in result["note"]
 
 
 def test_cut_preflights_later_input_before_touching_first(tmp_path, monkeypatch):

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": 1,
+  "name": "Compose example: every scene type",
+  "theme": "theme.json",
+  "fps": 30,
+  "lang": "pl",
+  "progress_bar": true,
+  "transition": {"type": "slide", "duration": 0.45},
+  "scenes": [
+    {"type": "title", "duration": 4.6, "kicker": "Przykład", "title": "Finansowanie *bez* zgadywania", "subtitle": "Każda scena trybu compose w jednym filmie."},
+    {"type": "kinetic", "duration": 3.4, "text": "Najkorzystniejszego rozwiązania szukamy *razem* z Tobą", "transition": "wipe"},
+    {"type": "stat", "duration": 3.6, "value": 12500, "suffix": " zł", "label": "Przykładowa kwota", "caption": "Liczba demonstracyjna, nie oferta."},
+    {"type": "bullets", "duration": 5.6, "title": "Trzy kroki", "items": ["Rozmowa o potrzebach", "Porównanie ofert wielu instytucji", "Wsparcie aż do podpisania umowy"], "transition": "fade"},
+    {"type": "screenshot", "duration": 4.8, "image": "shots/site-full.png", "frame": "phone", "caption": "Wszystko na *jednej* stronie", "scroll": [0, 0.75], "zoom": [1, 1.04]},
+    {"type": "image", "duration": 3.4, "image": "assets/art.svg", "caption": "Obraz z powolnym *najazdem*", "focus": [0.6, 0.7], "transition": "fade"},
+    {"type": "quote", "duration": 5.6, "text": "Tu trafia tylko wypowiedź, którą klient naprawdę napisał.", "author": "Imię Nazwisko", "source": "przykład, nie opinia", "transition": "wipe"},
+    {"type": "outro", "duration": 4.0, "title": "Porozmawiajmy", "cta": "Umów konsultację", "detail": "example.com · +48 000 000 000"}
+  ]
+}

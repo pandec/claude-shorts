@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" width="760" height="200">
+  <circle cx="100" cy="100" r="72" fill="none" stroke="#3ddc97" stroke-width="14"/>
+  <path d="M100 46 L118 100 L100 154 L82 100 Z" fill="#3ddc97"/>
+  <text x="200" y="122" font-family="Helvetica, Arial, sans-serif" font-size="60" font-weight="700" fill="#f4f1ea" letter-spacing="3">NORTHLIGHT</text>
+</svg>

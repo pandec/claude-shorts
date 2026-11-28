@@ -224,6 +224,10 @@ async function main() {
     .filter((seg) => !only || only.has(String(seg.id)));
   if (segments.length === 0) die("No segments to render");
 
+  if (!captionData.by_segment && segments.some((seg) => seg.keep?.length)) {
+    die("Flat source-time captions cannot render jump cuts. Run captions.py apply first.");
+  }
+
   fs.mkdirSync(outputDir, { recursive: true });
 
   // B-roll files can live anywhere; expose each one under a generated name.

@@ -45,3 +45,15 @@ export const fontFaceCSS = Object.values(FONTS)
 `
   )
   .join("\n");
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+/** Measure the displayed case and weight after the bundled font has loaded. */
+export function fittedSize(text: string, family: keyof typeof FONTS, size: number, width: number) {
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  if (!measureContext) throw new Error("Caption font measurement unavailable");
+  const font = FONTS[family];
+  measureContext.font = `${font.weight} ${size}px "${font.family}"`;
+  const measured = measureContext.measureText(text).width;
+  return measured > width ? Math.floor(size * width / measured * 100) / 100 : size;
+}

@@ -1,3 +1,5 @@
+import { CAPTION_WIDTH } from "../styles/layout";
+import { fittedSize } from "../styles/fonts";
 import { interpolate } from "remotion";
 import { useCurrentCaptionPage } from "../hooks/useCaptionPages";
 import { CLEAN_THEME } from "../styles/theme";
@@ -29,6 +31,7 @@ export const CleanCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) =
         justifyContent: "center",
         alignItems: "center",
         flexWrap: "wrap",
+        maxWidth: CAPTION_WIDTH - 8,
         columnGap: 14,
         opacity,
       }}
@@ -47,7 +50,7 @@ export const CleanCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) =
             style={{
               fontFamily: "'Inter', sans-serif",
               fontWeight: 700,
-              fontSize: 56,
+              fontSize: fittedSize(token.text.trim(), "inter", 56, CAPTION_WIDTH - 8),
               color,
               textShadow: `0 2px 10px ${CLEAN_THEME.shadowColor}, 0 0 3px ${CLEAN_THEME.shadowColor}`,
               lineHeight: 1.3,

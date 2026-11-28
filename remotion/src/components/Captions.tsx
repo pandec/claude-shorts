@@ -1,3 +1,6 @@
+import { useEffect, useState } from "react";
+import { useDelayRender } from "remotion";
+import { FONTS } from "../styles/fonts";
 import type { Caption, CaptionStyleType, LayoutType } from "../types";
 import { captionPlacement, SAFE } from "../styles/layout";
 import { BoldCaptions } from "./BoldCaptions";
@@ -15,7 +18,21 @@ interface CaptionsProps {
  * layout, then routes to the selected caption style.
  */
 export const Captions: React.FC<CaptionsProps> = ({ captions, style, layout }) => {
-  if (!captions || captions.length === 0) return null;
+  const font = style === "bold" ? FONTS.montserrat : style === "bounce" ? FONTS.bangers : FONTS.inter;
+  const [loaded, setLoaded] = useState("");
+  const {delayRender, continueRender, cancelRender} = useDelayRender();
+  useEffect(() => {
+    const handle = delayRender("Load caption font");
+    let active = true;
+    document.fonts.load(`${font.weight} 72px "${font.family}"`).then((faces) => {
+      if (!active) return;
+      if (!faces.length) throw new Error(`Missing caption font ${font.family}`);
+      setLoaded(font.family);
+      continueRender(handle);
+    }).catch((error) => { if (active) cancelRender(error); });
+    return () => { active = false; continueRender(handle); };
+  }, [font, delayRender, continueRender, cancelRender]);
+  if (!captions?.length || loaded !== font.family) return null;
 
   const Style =
     style === "bounce" ? BounceCaptions : style === "clean" ? CleanCaptions : BoldCaptions;

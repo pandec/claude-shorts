@@ -1,3 +1,5 @@
+import { CAPTION_WIDTH } from "../styles/layout";
+import { fittedSize } from "../styles/fonts";
 import { spring } from "remotion";
 import { useCurrentCaptionPage } from "../hooks/useCaptionPages";
 import { BOUNCE_THEME } from "../styles/theme";
@@ -24,6 +26,10 @@ export const BounceCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) 
   const hasEmphasis = page.tokens.some((t) => emphasised.has(t.fromMs));
   const scale = (0.7 + rawScale * 0.3) * (hasEmphasis ? 1.15 : 1);
 
+  const safeWidth = CAPTION_WIDTH / 1.25 - 8;
+  const size = Math.min(...page.text.trim().split(/\s+/u).map(
+    (word) => fittedSize(word.toUpperCase(), "bangers", 84, safeWidth)
+  ));
   const color = BOUNCE_THEME.rotatingColors[pageIndex % BOUNCE_THEME.rotatingColors.length];
   const outline = BOUNCE_THEME.shadowColor;
 
@@ -31,13 +37,14 @@ export const BounceCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) 
     <span
       style={{
         fontFamily: "'Bangers', cursive",
-        fontSize: 84,
+        fontSize: size,
+        maxWidth: safeWidth,
         color,
         textShadow: `4px 4px 0 ${outline}, -4px -4px 0 ${outline}, 4px -4px 0 ${outline}, -4px 4px 0 ${outline}`,
         textAlign: "center",
         lineHeight: 1.05,
         textTransform: "uppercase",
-        transform: `scale(${scale})`,
+        transform: `scale(${Math.min(1.25, scale)})`,
       }}
     >
       {page.text.trim()}

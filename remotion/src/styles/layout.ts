@@ -20,6 +20,8 @@ export const SAFE = {
   buttonColumn: 110,
 };
 
+export const CAPTION_WIDTH = WIDTH - SAFE.left - 20 - SAFE.buttonColumn;
+
 /** Top edge of the inset video in the framed (screen recording) layout. */
 export const FRAMED_TOP = 300;
 

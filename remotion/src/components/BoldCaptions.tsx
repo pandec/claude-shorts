@@ -1,3 +1,5 @@
+import { CAPTION_WIDTH } from "../styles/layout";
+import { fittedSize } from "../styles/fonts";
 import { spring } from "remotion";
 import { useCurrentCaptionPage } from "../hooks/useCaptionPages";
 import { BOLD_THEME } from "../styles/theme";
@@ -23,6 +25,7 @@ export const BoldCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) =>
     fps,
     config: { mass: 1, damping: 12, stiffness: 200 },
   });
+  const safeWidth = CAPTION_WIDTH / 1.15 - 8;
   const outline = BOLD_THEME.shadowColor;
 
   return (
@@ -32,9 +35,10 @@ export const BoldCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) =>
         justifyContent: "center",
         alignItems: "center",
         flexWrap: "wrap",
+        maxWidth: safeWidth,
         columnGap: 18,
         rowGap: 4,
-        transform: `scale(${scale})`,
+        transform: `scale(${Math.min(1.15, scale)})`,
       }}
     >
       {page.tokens.map((token, i) => {
@@ -51,7 +55,7 @@ export const BoldCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) =>
             style={{
               fontFamily: "'Montserrat', sans-serif",
               fontWeight: 800,
-              fontSize: 72,
+              fontSize: fittedSize(token.text.trim().toUpperCase(), "montserrat", 72, safeWidth),
               textTransform: "uppercase",
               color,
               textShadow: `3px 3px 0 ${outline}, -3px -3px 0 ${outline}, 3px -3px 0 ${outline}, -3px 3px 0 ${outline}, 0 6px 14px rgba(0,0,0,0.55)`,

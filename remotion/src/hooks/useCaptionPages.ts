@@ -1,37 +1,37 @@
 import { useMemo } from "react";
-import { createTikTokStyleCaptions } from "@remotion/captions";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 import type { Caption } from "../types";
 
-/**
- * Converts word-level captions into TikTok-style pages using
- * @remotion/captions createTikTokStyleCaptions().
- *
- * Each page groups N words together based on combineTokensWithinMilliseconds.
- * Returns pages with: text, startMs, durationMs, tokens[{text, fromMs, toMs}]
- */
-export const useCaptionPages = (captions: Caption[], combineMs: number = 800) => {
-  return useMemo(() => {
-    if (!captions || captions.length === 0) {
-      return { pages: [], emphasised: new Set<number>() };
-    }
-
-    const { pages } = createTikTokStyleCaptions({
-      captions: captions.map((c) => ({
-        text: c.text,
-        startMs: c.startMs,
-        endMs: c.endMs,
-        timestampMs: null,
-        confidence: null,
-      })),
-      combineTokensWithinMilliseconds: combineMs,
-    });
-
-    // Tokens keep their start time, so that is the key back to our metadata.
-    const emphasised = new Set(captions.filter((c) => c.emphasis).map((c) => c.startMs));
-    return { pages, emphasised };
-  }, [captions, combineMs]);
+type CaptionPage = {
+  text: string;
+  startMs: number;
+  endMs: number;
+  tokens: {text: string; fromMs: number; toMs: number}[];
 };
+
+export function captionPages(captions: Caption[], combineMs: number) {
+  const pages: CaptionPage[] = [];
+  for (const c of captions) {
+    let page = pages[pages.length - 1];
+    if (!page || c.startMs - page.startMs >= combineMs || c.startMs - page.endMs >= 400) {
+      page = {text: "", startMs: c.startMs, endMs: c.endMs, tokens: []};
+      pages.push(page);
+    }
+    page.text += c.text;
+    page.tokens.push({text: c.text, fromMs: c.startMs, toMs: c.endMs});
+    page.endMs = Math.max(page.endMs, c.endMs);
+  }
+  return pages.map((page, index) => ({
+    ...page,
+    endMs: Math.min(page.endMs + 120, pages[index + 1]?.startMs ?? Infinity),
+  }));
+}
+
+export const useCaptionPages = (captions: Caption[], combineMs = 800) =>
+  useMemo(() => ({
+    pages: captionPages(captions, combineMs),
+    emphasised: new Set(captions.filter((c) => c.emphasis).map((c) => c.startMs)),
+  }), [captions, combineMs]);
 
 /**
  * The caption page visible on the current frame, plus timing helpers shared by
@@ -44,7 +44,7 @@ export const useCurrentCaptionPage = (captions: Caption[], combineMs: number) =>
   const { pages, emphasised } = useCaptionPages(captions, combineMs);
 
   const pageIndex = pages.findIndex(
-    (p) => currentTimeMs >= p.startMs && currentTimeMs < p.startMs + p.durationMs
+    (p) => currentTimeMs >= p.startMs && currentTimeMs < p.endMs
   );
   const page = pageIndex === -1 ? null : pages[pageIndex];
   const pageFrame = page ? frame - Math.floor((page.startMs / 1000) * fps) : 0;

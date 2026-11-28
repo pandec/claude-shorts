@@ -61,6 +61,15 @@ jobs:
         if: runner.os == 'Linux'
         run: shellcheck -x -S warning scripts/*.sh setup.sh install.sh uninstall.sh tests/smoke.sh
 
+      # Windows users run uninstall.ps1; a parse error breaks the whole script.
+      - name: PowerShell parse check
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/uninstall.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { $_.ToString() }; exit 1 }
+
       # The unit and smoke tests never run Whisper; this catches dependency
       # breaks such as PyAV 19. It runs faster-whisper on the CPU, not MLX.
       - name: Transcription with a real model (tiny)

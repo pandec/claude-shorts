@@ -16,9 +16,9 @@ echo "Uninstalling claude-shorts..."
 if [ -L "$SKILL_DIR" ]; then
     rm -f "$SKILL_DIR"
     echo "  Removed skill link: $SKILL_DIR"
-elif [ -d "$SKILL_DIR/.git" ]; then
-    # install.sh supports cloning straight into the skills directory.
-    echo "  Kept $SKILL_DIR: it is a git checkout, delete it yourself if you mean to"
+elif [ -d "$SKILL_DIR/.git" ] || [ "$SCRIPT_DIR" -ef "$SKILL_DIR" ]; then
+    # install.sh supports cloning or unpacking straight into the skills directory.
+    echo "  Kept $SKILL_DIR: it is the source checkout, delete it yourself if you mean to"
 elif [ -e "$SKILL_DIR" ]; then
     rm -rf "${SKILL_DIR:?}"
     echo "  Removed skill: $SKILL_DIR"

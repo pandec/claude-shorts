@@ -52,9 +52,16 @@ VENV="$(shorts_venv)"
 if [ -z "$VENV" ]; then
     ERRORS+=("Python venv not found — run: bash $ROOT_DIR/setup.sh")
 else
-    MISSING_PY="$("$VENV/bin/python3" -c 'import importlib.util as u; print(" ".join(m for m in ("faster_whisper", "cv2", "numpy") if u.find_spec(m) is None))' 2>/dev/null)"
+    # PyAV 19 breaks faster-whisper (requirements.txt pins av<19).
+    MISSING_PY="$("$VENV/bin/python3" -c 'import importlib.metadata as m, importlib.util as u
+bad = [x for x in ("faster_whisper", "cv2", "numpy") if u.find_spec(x) is None]
+if u.find_spec("av") and int(m.version("av").split(".")[0]) >= 19: bad.append("av<19")
+print(" ".join(bad))' 2>/dev/null)"
     if [ -n "$MISSING_PY" ]; then
-        ERRORS+=("Missing Python packages in $VENV: $MISSING_PY — run: bash $ROOT_DIR/setup.sh")
+        ERRORS+=("Missing or incompatible Python packages in $VENV: $MISSING_PY — run: bash $ROOT_DIR/setup.sh")
+    fi
+    if [ "$VENV" = "$HOME/.video-skill" ] && [ "${SHORTS_VENV:-}" != "$VENV" ]; then
+        WARNINGS+=("Using the older shared venv ~/.video-skill; run bash $ROOT_DIR/setup.sh to create the skill's own venv ~/.shorts-skill")
     fi
 fi
 

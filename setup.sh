@@ -168,6 +168,10 @@ echo ""
 echo "=== Setup complete ==="
 echo ""
 echo "Python venv: $VENV"
+if [ -n "${SHORTS_VENV:-}" ] && [ "$VENV" != "$HOME/.shorts-skill" ]; then
+    echo "             Claude Code must see SHORTS_VENV too: add \"SHORTS_VENV\": \"$VENV\""
+    echo "             under \"env\" in ~/.claude/settings.json, or the skill uses ~/.shorts-skill"
+fi
 echo "Remotion:    $SCRIPT_DIR/remotion/"
 echo "Work files:  $(shorts_tmp_root)  (override with SHORTS_TMP)"
 if ! command -v yt-dlp &>/dev/null; then

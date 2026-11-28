@@ -13,17 +13,20 @@ Claude Code guides you through an interactive pipeline:
 1. **Preflight** - Validates the input (file or URL), tools and disk space; allocates a per-video work directory
 2. **Transcribe** - faster-whisper with word-level timestamps (GPU if available, cached per video)
 3. **Look** - Claude views a contact sheet of the video and picks the layout: talking-head, podcast, or screen recording
-4. **Analyze** - Claude reads a compact timestamped transcript and scores candidate segments
-5. **Present** - Candidates in a table with scores, hooks, and rationale
+4. **Analyze** - Claude reads a compact timestamped transcript and scores candidate segments (optionally with YouTube "most replayed" peaks as leads)
+5. **Present** - Candidates in a table with scores, hooks, rationale and the exact opening and closing lines; duplicates removed
 6. **Approve** - You pick segments, adjust timecodes, choose caption style and platform
 7. **Snap Boundaries** - Cut points move to sentence boundaries and real silences
-8. **Prepare** - Clips are cut, Claude reviews the caption text, long pauses and fillers are jump-cut out (optional), and the result is reframed
+8. **Prepare** - Clips are cut, Claude reviews the caption text, long pauses and fillers are jump-cut out (optional), hooks are re-checked against the final words, and the result is reframed
 9. **Render** - Remotion renders 1080x1920 video with animated captions; Claude checks frames of the result
-10. **Export** - Platform-optimized encoding, validation, and upload copy (title, description, hashtags)
+10. **Export** - Platform-optimized encoding, validation (including loudness), upload copy (title, description, hashtags, optional source credit) and a review page
 
 ## Features
 
-- **Claude-powered segment scoring** - 5-dimension rubric (hook strength, coherence, emotion, value density, payoff). No keyword heuristics: Claude reads the whole transcript.
+- **Claude-powered segment scoring** - 5-dimension rubric (hook strength, coherence, emotion, value density, payoff). No keyword heuristics: Claude reads the whole transcript. Every candidate shows its exact first and last spoken line, overlapping picks are removed, and the full list is kept in `candidates.json`.
+- **Clip length presets** - 20-60 s by default, 15-35 s for one-idea clips, up to 180 s; measured on the final cut.
+- **Replay leads** - Optional: YouTube's "most replayed" peaks, mapped to transcript lines, point Claude at moments worth a look (never part of the score).
+- **Review page** - `review.html` next to the exports: a player per short, source range, score, hook, validation, QA notes and upload copy with copy buttons.
 - **Visual checks** - Claude looks at contact sheets of the source, the computed crops, and the rendered shorts, so a crop that misses the speaker is caught before you see it.
 - **Smart reframing** - Face tracking that follows a moving speaker, stacked split-screen for two-person podcasts, and cursor-following zoom with a blurred backdrop for screen recordings.
 - **Caption review** - Claude fixes mis-heard names and jargon, drops fillers, and marks key words for emphasis, without ever shifting caption timing.
@@ -35,7 +38,8 @@ Claude Code guides you through an interactive pipeline:
 - **Music bed** - Optional background track, looped to length and ducked under speech.
 - **Style profile** - Your usual choices (style, platform, pacing, music, spellings, things to avoid) are saved and reused, so later runs ask fewer questions.
 - **Audio-aware boundary snapping** - Never cuts mid-word or mid-sentence.
-- **Proper loudness** - Two-pass normalisation to -14 LUFS.
+- **Proper loudness** - Two-pass normalisation to -14 LUFS, then measured again on every export (loudness, true peak, audio/video length).
+- **Safe by default** - URL downloads get a fixed file name (`yt-<id>.mp4`), never the video title, and the skill pre-approves only its own scripts: any other command still asks.
 - **Linux and macOS** - CUDA for transcription and NVENC for export when an NVIDIA GPU is present; everything also runs on CPU, including on Macs.
 
 ## Prerequisites
@@ -117,14 +121,15 @@ You: 1 and 3, bounce style, youtube
 
 Claude: [Snaps boundaries, reframes, reviews captions, renders, checks frames, exports]
 
-Output: shorts/my-talk/short_01_yt.mp4, short_03_yt.mp4 (+ short_01.md, short_03.md with titles and hashtags)
+Output: shorts/my-talk/short_01_yt.mp4, short_03_yt.mp4 (+ short_01.md, short_03.md with titles and hashtags, and review.html)
 ```
 
 ### Where files go
 
 | What | Where | Override |
 |------|-------|----------|
-| Finished shorts | `./shorts/<video-name>/` | pass an output dir to the skill |
+| Finished shorts, upload copy, `review.html` | `./shorts/<video-name>/` | pass an output dir to the skill |
+| Videos downloaded from a URL | `~/.cache/claude-shorts/downloads/` | `SHORTS_TMP` |
 | Work files (transcript cache, clips, renders) | `~/.cache/claude-shorts/<video>-<hash>/` | `SHORTS_TMP` |
 | Python venv | `~/.shorts-skill/` | `SHORTS_VENV` |
 | Style profile | `~/.config/claude-shorts/profile.md` | `SHORTS_PROFILE` |
@@ -138,11 +143,15 @@ claude-shorts/
 ├── SKILL.md                    # The interactive pipeline (Claude Code skill)
 ├── install.sh / setup.sh       # Install skill + dependencies
 ├── scripts/
+│   ├── fetch_source.sh         # URL download to a safe name, source metadata
 │   ├── preflight.sh            # Input/tool validation, work directory allocation
+│   ├── py.sh                   # Runs a pipeline Python script with the skill's venv
 │   ├── detect_gpu.sh           # CUDA / NVENC capability report
 │   ├── transcribe.py           # faster-whisper → transcript.json + transcript.txt
 │   ├── detect_content.py       # Heuristic content type (face stats)
 │   ├── contact_sheet.py        # Frame grids for Claude's visual checks
+│   ├── youtube_leads.py        # Optional YouTube replay-peak leads
+│   ├── candidates.py           # Candidate evidence, scores, duplicates; final opener/payoff check
 │   ├── snap_boundaries.py      # Sentence- and silence-aware cut points
 │   ├── extract_clips.sh        # Stream-copy clip extraction
 │   ├── jumpcut.py              # Cut long pauses and fillers out of the clips
@@ -152,7 +161,8 @@ claude-shorts/
 │   ├── add_music.sh            # Music bed with ducking
 │   ├── captions.py             # Per-segment caption tracks + Claude's edits
 │   ├── export.sh               # Platform encodes, two-pass loudnorm
-│   ├── validate.sh             # Output checks
+│   ├── validate.sh             # Output checks, loudness and true peak
+│   ├── review_page.py          # review.html for the finished shorts
 │   ├── facedet.py              # YuNet face detector wrapper
 │   ├── cuda_libs.py            # Finds/loads the CUDA libraries CTranslate2 needs
 │   └── shorts_common.py, lib.sh
@@ -161,7 +171,7 @@ claude-shorts/
 │   ├── render.mjs              # Bundle-once-render-many orchestrator
 │   └── src/                    # Composition, layouts, caption styles
 ├── docs/GUIDE.md               # User guide for the optional features
-├── references/                 # Scoring rubric, caption/platform specs, Remotion notes
+├── references/                 # Scoring rubric, upload copy, b-roll and music, caption/platform specs, Remotion notes
 └── tests/                      # pytest unit tests + synthetic end-to-end smoke test
 ```
 
@@ -189,7 +199,7 @@ claude-shorts/
 | **TikTok** | H.264 | CRF 18, max 10 Mbps | AAC 128k |
 | **Instagram Reels** | H.264 High 4.2 | 4.5 Mbps (max 5 Mbps) | AAC 128k |
 
-All three accept clips up to 3 minutes; the default candidate length is 20-60 seconds.
+All three accept clips up to 3 minutes; the default candidate length is 20-60 seconds (15-35 s preset for one-idea clips).
 
 ## Testing
 

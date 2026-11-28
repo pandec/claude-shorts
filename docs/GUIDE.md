@@ -7,11 +7,31 @@ Paths: `ROOT` is the skill directory (`~/.claude/skills/shorts`), `WORK` is the 
 ## A typical run
 
 1. `/shorts ~/Videos/talk.mp4` (or a URL, if `yt-dlp` is installed)
-2. Claude transcribes, looks at the video, and shows a table of candidate clips.
-3. You pick clips and answer a few questions: caption style, platform, jump cuts, and (if you use them) music and b-roll.
-4. Claude cuts, captions, reframes, renders, checks frames of the result, and exports to `./shorts/<video-name>/`.
+2. Claude transcribes, looks at the video, and shows a table of candidate clips. Each shows its exact first and last spoken line, so you know where it starts and ends without watching.
+3. You pick clips and answer a few questions: caption style, platform, jump cuts, and (if you use them) music, b-roll and source credit.
+4. Claude cuts, captions, reframes, renders, checks frames of the result, and exports to `./shorts/<video-name>/`, with upload copy and a review page.
 
-Things you can say at any point: "start clip 2 three seconds earlier", "re-analyze, I want more technical moments", "use the clean style instead", "make clip 3 a split-screen", "undo the jump cuts on clip 1".
+Things you can say at any point: "start c02 three seconds earlier", "re-analyze, I want more technical moments", "shorter clips, 15 to 35 seconds", "use the clean style instead", "make clip 3 a split-screen", "undo the jump cuts on clip 1".
+
+## Clip length
+
+The length applies to the finished short, after jump cuts.
+
+| Setting | Use it for |
+|---------|------------|
+| `20-60` (default) | Most talks, interviews and tutorials |
+| `15-35` | One idea per clip: a claim and its payoff, no setup |
+| `60-180` | Stories or explanations that need the room (all three platforms accept 3 minutes) |
+
+Ask for it in the conversation, or set `clip_length` in your profile. After captions and jump cuts Claude checks every clip's final length against it.
+
+## Candidates
+
+Claude scores every moment it finds and keeps the list in `WORK/candidates.json`: stable IDs (`c01`, `c02`…), the five scores, the exact opening and closing lines with transcript sentence and word IDs, and the reason. Clips that cover the same stretch of video or land the same point are dropped as duplicates before you see the table. Say "show me the duplicates too" to see them.
+
+## Replay leads (YouTube)
+
+For a YouTube URL you can ask for "replay leads". Claude then reads YouTube's "most replayed" graph (metadata only, no extra download) and notes which transcript lines were replayed most. These are hints about where to look; every clip is still scored on what is said. Videos without the graph (new, few views, or not on YouTube) work exactly as before. Set `replay_leads: yes` in your profile to always use them.
 
 ## Jump cuts
 
@@ -30,7 +50,7 @@ Removes long pauses and filler words from the video itself.
 | Undo | `--restore` |
 
 ```bash
-python3 ROOT/scripts/jumpcut.py --segments WORK/snapped_segments.json \
+bash ROOT/scripts/py.sh jumpcut.py --segments WORK/snapped_segments.json \
     --transcript WORK/transcript.json --clips-dir WORK/clips --edits WORK/caption_edits.json
 ```
 
@@ -67,7 +87,7 @@ Only use footage you have the right to publish. There is no built-in stock-foota
 A background track under the speech.
 
 ```bash
-bash ROOT/scripts/add_music.sh --input-dir WORK/render --music ~/Music/bed.mp3 --volume -20
+bash ROOT/scripts/add_music.sh --input-dir WORK/render --music '/home/me/Music/bed.mp3' --volume -20
 ```
 
 - The track loops if it is too short and fades out over the last 1.5 s.
@@ -83,6 +103,25 @@ Three styles: **bold** (all caps, yellow highlight on the spoken word), **bounce
 
 During caption review Claude fixes mis-heard names and jargon, removes fillers, and marks a few key words per sentence for an accent colour. You can steer this: "spell it OmniRoute", "less emphasis", "don't remove 'like', it's how I talk". Give names and jargon up front ("the guest is Priya Raman, the product is OmniRoute") and they will be transcribed correctly in the first place.
 
+## Upload copy and review page
+
+Each short gets `short_NN.md` next to its exports: a title, a short description and 3–5 hashtags, written in the clip's language (Polish clips get Polish copy) from what is actually said in the final cut. If you want credit for the original video, Claude adds a `Source: "<title>" by <channel>, <url>` line. When you export for several platforms and they need different wording, the same file gets extra sections such as `## TikTok caption`. The format is in [references/upload-copy.md](../references/upload-copy.md).
+
+`review.html` in the same folder shows every short in one page: players for each platform version, where the clip came from in the source, its score and hook, the validation results (including loudness), Claude's notes from its visual check, and the upload copy with a copy button per field. It uses relative paths, so you can move or share the folder. Open it in any browser. If someone else posts the shorts, ask for "a posting CSV" as well: `posting.csv` has one row per video with its title, description and hashtags.
+
+## Changing a finished run
+
+Keep the work directory and ask for the change; Claude restarts at the first step the change affects, and the transcript is always reused. For example:
+
+| You say | What runs again |
+|---------|-----------------|
+| "Shorter title on clip 2" | Only `short_02.md` and the review page |
+| "Different hook on clip 2" | Render and export of clip 2 |
+| "Clean style instead" | Render and export |
+| "Start clip 2 three seconds earlier" | Boundary snapping, clips, captions, jump cuts, framing, render and export |
+
+The full table is in SKILL.md under "Changing a finished run".
+
 ## Style profile
 
 Your usual choices are saved in `~/.config/claude-shorts/profile.md` and read at the start of every run, so Claude asks fewer questions. It is a plain text file you can edit:
@@ -92,10 +131,12 @@ Your usual choices are saved in `~/.config/claude-shorts/profile.md` and read at
 caption_style: bold
 platform: all
 jump_cuts: pauses and fillers
-clip_length: 20-60s
+clip_length: 20-60
 podcast_layout: auto
 music: /home/me/Music/bed.mp3 (volume -20)
 broll_dir: /home/me/Videos/broll
+credit: yes
+replay_leads: no
 
 ## Notes
 - Hooks: plain statements, no questions, no emoji.
@@ -119,7 +160,8 @@ Claude offers to create or update it at the end of a run. Say "ignore my profile
 
 | What | Where |
 |------|-------|
-| Finished shorts and upload copy (`short_NN.md`) | `./shorts/<video-name>/` |
+| Finished shorts, upload copy (`short_NN.md`), `review.html` | `./shorts/<video-name>/` |
+| Videos downloaded from a URL | `~/.cache/claude-shorts/downloads/yt-<id>.mp4` |
 | Work files, transcript cache | `~/.cache/claude-shorts/<video>-<hash>/` (`SHORTS_TMP`) |
 | Style profile | `~/.config/claude-shorts/profile.md` (`SHORTS_PROFILE`) |
 | Python environment | `~/.shorts-skill/` (`SHORTS_VENV`) |

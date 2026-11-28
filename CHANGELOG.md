@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A hostile video title could run shell commands.** URL downloads were named after the video title, and SKILL.md put paths in double quotes, where the shell expands `$(...)`. Downloads now go through `fetch_source.sh` to `yt-<id>.mp4` (`--restrict-filenames`, `--no-playlist`, H.264 preferred) under the work root, SKILL.md single-quotes user paths, and `allowed-tools` pre-approves only the skill's own scripts and its work/output/profile directories instead of all of Bash.
+- SKILL.md asked six questions in a call limited to four; it now asks at most four, then music, b-roll and credit only when they apply.
+- Python commands in SKILL.md relied on Claude substituting the venv interpreter; they now run through `scripts/py.sh`, which always uses it.
+
+### Added
+- **Candidate evidence** (`candidates.py resolve`): `WORK/candidates.json` keeps every candidate with a stable ID, scores, the exact spoken opener and payoff with sentence and word IDs, and a duplicate status; overlapping picks are removed before the table.
+- **Final-cut check** (`candidates.py final`): after captions and jump cuts, the hook overlay, upload copy and clip length are checked against the final spoken opener and payoff.
+- **Clip length preset** `15-35` for one-idea clips, applied to the final length.
+- **Upload copy** in the clip's language, an optional source credit from `WORK/source.json`, and optional per-platform variants in the same `short_NN.md` (`references/upload-copy.md`).
+- **Review page** (`review_page.py`): `OUT/review.html` with a player per export, source range, score, hook, validation, QA notes and copy buttons; `--csv` also writes `OUT/posting.csv` for handing a batch to someone else.
+- **Loudness validation**: `validate.sh` measures integrated loudness and true peak of each export, warns on deviations from -14 LUFS / -1 dBTP, fails on audio/video length mismatch, and can write its report to a file (`--report`).
+- **Replay leads** (`youtube_leads.py`, opt-in): YouTube "most replayed" peaks mapped to transcript lines in `WORK/moment_leads.txt`, read as leads in Step 4 and never scored.
+- SKILL.md "Changing a finished run" table: which step to restart from for copy, hook, style, caption, layout, timing and music edits.
+
+### Changed
+- B-roll and music instructions moved from SKILL.md to `references/broll-and-music.md`; the profile template moved to `references/options-and-troubleshooting.md`.
+
 ## v2.0.0
 
 Modernisation pass. Work files and command lines changed; re-run `bash install.sh`.

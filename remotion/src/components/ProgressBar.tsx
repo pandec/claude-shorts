@@ -3,9 +3,9 @@ import { WIDTH } from "../styles/layout";
 
 /**
  * Thin progress bar at the bottom of the video.
- * White bar that fills left-to-right over the video duration.
+ * A bar (white unless a colour is given) that fills left-to-right over the video duration.
  */
-export const ProgressBar: React.FC = () => {
+export const ProgressBar: React.FC<{ color?: string }> = ({ color = "white" }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const progress = Math.min(frame / Math.max(1, durationInFrames - 1), 1);
@@ -21,7 +21,7 @@ export const ProgressBar: React.FC = () => {
         backgroundColor: "rgba(255, 255, 255, 0.2)",
       }}
     >
-      <div style={{ width: WIDTH * progress, height: 6, backgroundColor: "white" }} />
+      <div style={{ width: WIDTH * progress, height: 6, backgroundColor: color }} />
     </div>
   );
 };

@@ -58,7 +58,9 @@ full page). For a desktop view in the browser frame use `--width 1280 --height 8
 motion so intro animations do not block the content (`--motion` turns that off);
 `--wait 2000` gives slow pages more time. A local site can also be served first
 (`python3 -m http.server`, which asks for permission) and shot over
-`http://127.0.0.1:PORT/`. Read the PNG to check it before using it.
+`http://127.0.0.1:PORT/`. Read the PNG to check it before using it. On Linux the
+browser for `shoot` runs without Chrome's sandbox, as Remotion's renderer does (an
+unprivileged Chrome cannot start one there), so shoot only pages you trust.
 
 To show a page in another state, such as a calculator with its result, add steps.
 They run in the order given, after the page has loaded and before the capture:

@@ -273,8 +273,11 @@ async function shoot(argv) {
 
   const executable = process.env.SHORTS_CHROME || (await ensureChrome());
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "compose-shoot-"));
+  // Linux: unprivileged Chrome cannot start its sandbox where the kernel or AppArmor restricts user
+  // namespaces (Ubuntu 23.10 and later, CI runners), so run without it, as Remotion's own renderer does.
+  const noSandbox = process.platform === "linux" ? ["--no-sandbox", "--disable-setuid-sandbox"] : [];
   const chrome = spawn(executable, [
-    "--headless", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
+    "--headless", ...noSandbox, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--hide-scrollbars", "--allow-file-access-from-files", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const exited = new Promise((resolve) => chrome.once("exit", resolve));
@@ -295,7 +298,8 @@ async function shoot(argv) {
           resolve(m[1]);
         }
       });
-      chrome.on("exit", (code) => reject(new Error(`Browser exited (${code})`)));
+      chrome.on("exit", (code, signal) => reject(new Error(
+        `Browser exited (${code ?? signal}): ${buffer.trim().split("\n").slice(-3).join(" | ").slice(0, 400) || "no output"}`)));
     });
     const cdp = await cdpClient(wsUrl);
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });

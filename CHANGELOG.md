@@ -19,6 +19,7 @@ Re-run `bash install.sh`: setup now needs bun, builds the skill's own venv, and 
 - SKILL.md asked six questions in a call limited to four; it now asks at most four, then music, b-roll and credit only when they apply.
 - Python commands in SKILL.md relied on Claude substituting the venv interpreter; they now run through `scripts/py.sh`, which always uses it.
 - **Compose mode, from the first real reels:** `slide` and `wipe` showed both scenes' text at once (the scene background lost its colour after the first frame); non-breaking spaces broke lines, and Polish one-letter words ("z", "w", "i") could end a line (now bound automatically for `lang: "pl"`); `*accent*?` rendered a space before the punctuation; a counting `stat` showed its suffix with the wrong number ("1 lat"; the suffix now appears when the count lands); the phone frame's dynamic island covered the top of a screenshot; kinetic text left lone words on the last line (now balanced per paragraph); the reading-time check counted contact lines and each digit group of a phone number.
+- **`compose.mjs shoot` could not start its browser on Linux** (Ubuntu 23.10 and later, CI runners): Chrome exited before it listened. It now starts without the sandbox on Linux, as Remotion's renderer does, and a browser that exits reports its last output.
 - **Exports with a music bed peaked at -0.3 dBTP.** `export.sh` now limits peaks at -1.5 dBFS at the delivery sample rate after the two-pass loudnorm, so AAC overshoot stays below -0.5 dBTP.
 
 ### Added

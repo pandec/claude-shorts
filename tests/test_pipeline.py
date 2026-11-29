@@ -680,9 +680,45 @@ def test_face_track_resets_across_shots_and_long_gaps(monkeypatch):
     monkeypatch.setattr(facedet, "FaceDetector", Detector)
     monkeypatch.setattr(compute_reframe, "stream_frames", lambda *args: iter(frames))
     result = compute_reframe.reframe_faces("fixture", 1920, 1080, 8, "podcast")
-    assert result["shots"] == 3 and result["layout"] == "fill" and result["crop_mode"] == "cut"
+    assert result["shots"] == 3 and result["layout"] == "fill" and "crop_mode" not in result
     left, right, back = result["crop_keyframes"]
     assert left["x"] < right["x"] > back["x"] and right["t"] == 2 and back["t"] == 6
+    # The crop jumps at a camera cut and glides everywhere else.
+    assert "cut" not in left and right["cut"] and back["cut"]
+
+
+def test_crop_holds_through_a_blip_and_jumps_when_the_subject_changes_place():
+    # The speaker is missed in two samples while a small face elsewhere (an inset, a
+    # photo) is detected: the crop stays on the speaker.
+    frames = [(i / 2, [face(0.75, size=0.05)] if i in (6, 7) else [face(0.3), face(0.75, size=0.05)])
+              for i in range(24)]
+    crop, keyframes = compute_reframe.follow_visible(frames, compute_reframe.cluster_speakers(frames), 1920, 1080)
+    assert keyframes == [] and abs(crop["x"] + crop["w"] / 2 - 0.3 * 1920) < 2
+    # The picture switches layout and the speaker is somewhere else for good: the crop
+    # jumps there (a `cut` keyframe), it does not glide across the frame.
+    frames = [(i / 2, [face(0.2 if i < 8 else 0.7)]) for i in range(20)]
+    crop, keyframes = compute_reframe.follow_visible(frames, compute_reframe.cluster_speakers(frames), 1920, 1080)
+    assert [(k["t"], k.get("cut", False)) for k in keyframes] == [(0, False), (4, True)]
+    assert keyframes[0]["x"] == crop["x"] < keyframes[1]["x"]
+
+
+def test_cut_time_finds_the_frame_of_a_camera_cut(tmp_path):
+    clip = tmp_path / "cut.mp4"
+    ffmpeg(clip, "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30:d=1.3",
+           "-f", "lavfi", "-i", "color=c=white:s=320x180:r=30:d=1.7",
+           "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-pix_fmt", "yuv420p")
+    assert abs(compute_reframe.cut_time(str(clip), 1.0, 1.5) - 1.3) <= 1 / 30 + 0.002
+    assert compute_reframe.cut_time(str(clip), 0.2, 0.7) == 0.7      # no cut in the window
+    assert compute_reframe.cut_time(str(tmp_path / "missing.mp4"), 1.0, 1.5) == 1.5
+
+
+def test_contact_sheet_crop_holds_before_a_cut_keyframe():
+    import contact_sheet
+    entry = {"crop": {"x": 0}, "crop_keyframes": [{"t": 0, "x": 100}, {"t": 2, "x": 300},
+                                                   {"t": 2.4, "x": 900, "cut": True}, {"t": 4, "x": 900}]}
+    assert contact_sheet.crop_x_at(entry, 1) == 200          # glide inside the shot
+    assert contact_sheet.crop_x_at(entry, 2.2) == 300        # hold up to the cut
+    assert contact_sheet.crop_x_at(entry, 2.4) == 900        # jump on the cut
 
 
 def test_cursor_tracks_arrival_and_stays_there(monkeypatch):

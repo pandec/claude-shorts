@@ -1,4 +1,4 @@
-import { AbsoluteFill, OffthreadVideo, useCurrentFrame, useVideoConfig, interpolate } from "remotion";
+import { AbsoluteFill, OffthreadVideo, useCurrentFrame, useVideoConfig } from "remotion";
 import { FRAMED_TOP, HEIGHT, WIDTH } from "../styles/layout";
 import type { BackgroundType, Crop, CropKeyframe, LayoutType, Panel } from "../types";
 
@@ -139,12 +139,18 @@ export const VideoFrame: React.FC<VideoFrameProps> = ({
         if (key.t <= now + 1e-6) cropX = key.x;
       }
     } else {
-      cropX = interpolate(
-        now,
-        cropKeyframes.map((k) => k.t),
-        cropKeyframes.map((k) => k.x),
-        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-      );
+      // Glide between keyframes; a keyframe marked `cut` (a camera cut) is jumped to.
+      const next = cropKeyframes.findIndex((k) => k.t > now + 1e-6);
+      if (next === -1) {
+        cropX = cropKeyframes[cropKeyframes.length - 1].x;
+      } else if (next === 0) {
+        cropX = cropKeyframes[0].x;
+      } else {
+        const from = cropKeyframes[next - 1];
+        const to = cropKeyframes[next];
+        const span = to.t - from.t;
+        cropX = to.cut || span <= 0 ? from.x : from.x + ((to.x - from.x) * (now - from.t)) / span;
+      }
     }
   }
   const activeCrop = { ...crop, x: cropX };

@@ -25,7 +25,7 @@ Output (reframe.json):
       "source_resolution": "1920x1080",
       "fps": 30.0,
       "crop": {"x": 656, "y": 0, "w": 608, "h": 1080},
-      "crop_keyframes": [{"t": 0.0, "x": 600}, ...],   # optional pan
+      "crop_keyframes": [{"t": 0.0, "x": 600}, ...],   # optional pan; "cut": true = jump here
       "panels": [{"crop": {...}}, {"crop": {...}}]      # split layout only
     }
   }
@@ -37,6 +37,7 @@ import json
 import math
 import os
 import statistics
+import subprocess
 import sys
 import time
 
@@ -81,6 +82,45 @@ def detect_face_shots(clip_path):
             last_seen = t
         previous_image, previous_faces = thumb, faces
     return shots
+
+
+def cut_time(clip_path, before, after):
+    """Time of the first frame of a new shot between two sample times.
+
+    Shots are found on samples half a second apart. The crop has to change on the
+    frame of the cut, or the new shot shows in the old crop for a moment. A sample
+    stands for the frames up to half a sample period around its time, so the search
+    reaches that far past both ends. Returns `after` when no frame in the window
+    stands out (no hard cut) or the clip cannot be read.
+    """
+    import re
+
+    import numpy as np
+
+    if not clip_path:
+        return after
+    width, height = 64, 36
+    margin = 0.5 / FACE_SAMPLE_FPS
+    begin, end = max(0.0, before - margin), after + margin
+    try:
+        # Input seeking shifts timestamps so that `begin` is 0; showinfo gives each frame's time.
+        run = subprocess.run(
+            ["ffmpeg", "-v", "info", "-nostats", "-ss", f"{begin:.3f}", "-i", clip_path,
+             "-t", f"{end - begin:.3f}", "-an", "-sn", "-vf", f"scale={width}:{height},showinfo",
+             "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return after
+    count = len(run.stdout) // (width * height)
+    times = [float(t) for t in re.findall(r"pts_time:([0-9.]+)", run.stderr.decode(errors="replace"))][:count]
+    if count < 2 or len(times) < count:
+        return after
+    frames = np.frombuffer(run.stdout[:count * width * height], np.uint8).reshape(count, height, width)
+    change = np.abs(np.diff(frames.astype(np.int16), axis=0)).mean(axis=(1, 2))
+    peak = int(change.argmax())
+    if change[peak] < 15 or change[peak] < 4 * (float(np.median(change)) + 1):
+        return after
+    return round(begin + times[peak + 1], 3)
 
 
 def cluster_speakers(face_frames, merge_distance=0.12):
@@ -193,15 +233,60 @@ def follow_speaker(speaker, src_w, src_h, duration):
     return static, keyframes
 
 
-def follow_visible(frames, speakers, src_w, src_h, duration):
-    """Follow the main track, picking a visible face whenever that track is absent."""
+SUBJECT_JUMP = 0.2   # share of the source width between two samples: a layout change or another person, not a walk
+MIN_STRETCH = 3      # samples; a shorter stretch is a detection blip
+
+
+def continuous_stretches(samples):
+    """Split (t, cx) samples where the subject changes place; hold through blips."""
+    stretches = []
+    for sample in samples:
+        if stretches and abs(sample[1] - stretches[-1][-1][1]) <= SUBJECT_JUMP:
+            stretches[-1].append(sample)
+        else:
+            stretches.append([sample])
+    merged = []
+    for stretch in stretches:
+        if merged and len(stretch) < MIN_STRETCH:
+            hold = merged[-1][-1][1]
+            merged[-1].extend((t, hold) for t, _ in stretch)
+        elif merged and abs(stretch[0][1] - merged[-1][-1][1]) <= SUBJECT_JUMP:
+            merged[-1].extend(stretch)
+        else:
+            merged.append(list(stretch))
+    if len(merged) > 1 and len(merged[0]) < MIN_STRETCH:   # a blip at the very start
+        first = merged.pop(0)
+        merged[0] = [(t, merged[0][0][1]) for t, _ in first] + merged[0]
+    return merged
+
+
+def follow_visible(frames, speakers, src_w, src_h, clip_path=None):
+    """Follow the main track; where it is absent, the largest visible face.
+
+    The crop glides while the subject moves and jumps where the subject changes
+    place (the picture switches layout, another person takes over): that keyframe is
+    marked `cut` and timed to the frame of the change. Keyframe times are those of
+    `frames`. Returns (first crop, keyframes); no keyframes means a static crop.
+    """
     tracked = dict(speakers[0]["samples"]) if speakers else {}
     samples = [(t, tracked.get(t, faces[0]["cx"])) for t, faces in frames if faces]
     if not samples:
         w, h = full_height_crop(src_w, src_h)
         return {"x": (src_w - w) // 2, "y": (src_h - h) // 2, "w": w, "h": h}, []
-    subject = {"samples": samples, "cx": statistics.median(x for _, x in samples)}
-    return follow_speaker(subject, src_w, src_h, duration)
+    first_crop, keys, previous_end = None, [], None
+    for stretch in continuous_stretches(samples):
+        begin = stretch[0][0]
+        local = [(t - begin, cx) for t, cx in stretch]
+        subject = {"samples": local, "cx": statistics.median(cx for _, cx in local)}
+        crop, track = follow_speaker(subject, src_w, src_h, local[-1][0])
+        first_crop = first_crop or crop
+        for index, key in enumerate(track or [{"t": 0.0, "x": crop["x"]}]):
+            item = {"t": round(begin + key["t"], 3), "x": key["x"]}
+            if index == 0 and keys:
+                item.update(t=cut_time(clip_path, previous_end, begin), cut=True)
+            keys.append(item)
+        previous_end = stretch[-1][0]
+    return first_crop, (keys if len(keys) > 1 else [])
 
 
 def split_panels(left, right, src_w, src_h):
@@ -282,20 +367,24 @@ def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layou
     speakers = cluster_speakers(face_frames)
     pair = seated_pair(speakers, face_frames) if content_type == "podcast" else None
     # A camera cut invalidates both seat identity and interpolation. Choose the
-    # visible subject again within each shot and hold its last crop at the join.
+    # visible subject again within each shot. The crop glides while the subject moves
+    # and jumps on the frame of a cut: the first keyframe after it is marked `cut`.
     # Podcast speakers who keep their seats in every shot are framed as one shot.
     if len(shots) > 1 and not (pair and same_seats_in_every_shot(shots, pair)):
         keys = []
         speaker_count = 0
+        previous_end = None
         for shot in shots:
-            start = shot[0][0]
-            local = [(t - start, faces) for t, faces in shot]
-            speakers = cluster_speakers(local)
+            speakers = cluster_speakers(shot)
             speaker_count = max(speaker_count, len(speakers))
-            crop, track = follow_visible(local, speakers, src_w, src_h, local[-1][0])
-            track = track or [{"t": 0, "x": crop["x"]}]
-            keys.extend({"t": round(start + k["t"], 3), "x": k["x"]} for k in track)
-        entry = {"strategy": "face-track", "layout": "fill", "crop_mode": "cut",
+            crop, track = follow_visible(shot, speakers, src_w, src_h, clip_path)
+            for index, key in enumerate(track or [{"t": shot[0][0], "x": crop["x"]}]):
+                item = dict(key)
+                if index == 0 and keys:
+                    item.update(t=cut_time(clip_path, previous_end, shot[0][0]), cut=True)
+                keys.append(item)
+            previous_end = shot[-1][0]
+        entry = {"strategy": "face-track", "layout": "fill",
                  "crop": {"x": keys[0]["x"], "y": (src_h - crop_h) // 2, "w": crop_w, "h": crop_h},
                  "crop_keyframes": keys, "faces_detected": faces_detected,
                  "speakers": speaker_count, "shots": len(shots)}
@@ -327,7 +416,7 @@ def reframe_faces(clip_path, src_w, src_h, duration, content_type, podcast_layou
             return {"strategy": "split-speakers", "layout": "split",
                     "crop": panels[0]["crop"], "panels": panels, **info}
 
-    crop, keyframes = follow_visible(face_frames, speakers, src_w, src_h, duration)
+    crop, keyframes = follow_visible(face_frames, speakers, src_w, src_h, clip_path)
     entry = {"strategy": "face-track" if faces_detected else "center", "layout": "fill",
              "crop": crop, **info}
     if keyframes:

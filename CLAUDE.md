@@ -43,6 +43,7 @@ clips/uncut/, segments[].keep      jumpcut.py         (optional: recuts clips, r
                                                        and render_duration in snapped_segments.json)
 captions.json                      captions.py apply  (clip-local ms, re-timed through `keep`)
 reframe.json                       compute_reframe.py (layout: fill | framed | split; crop_mode pan | cut;
+                                                       a keyframe with "cut" is jumped to, not glided into;
                                                        run on the cut clips)
 broll_plan.json -> broll.json      written by Claude -> broll.py apply (optional; word-anchored cutaways)
 render/short_NN.mp4                remotion/render.mjs (punch-ins from segments[].keep, --broll)

@@ -22,6 +22,8 @@ export type Crop = z.infer<typeof CropSchema>;
 export const CropKeyframeSchema = z.object({
   t: z.number(),
   x: z.number(),
+  // Jump to this position at `t` (a camera cut) instead of gliding into it.
+  cut: z.boolean().optional(),
 });
 
 export type CropKeyframe = z.infer<typeof CropKeyframeSchema>;

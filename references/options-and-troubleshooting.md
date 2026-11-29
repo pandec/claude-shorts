@@ -64,8 +64,10 @@ the cached one.
 
 ## Reframing
 
-- **Talking-head.** The crop follows the visible face. At a camera cut
-  (a new shot), tracking starts again on the face visible in that shot.
+- **Talking-head.** The crop follows the visible face. It glides while the person
+  moves. At a camera cut, or where the person is suddenly somewhere else (the
+  picture switches layout, for example to a split screen), the crop jumps on the
+  frame of the change: that keyframe in `reframe.json` carries `"cut": true`.
 - **Podcast.** If both speakers fit one 9:16 crop, they are framed together. If not,
   `--podcast-layout auto` cuts to whoever is talking (`strategy: speaker-switch`,
   with `speaker_confidence` and `speaker_cuts`), else falls back to the stacked

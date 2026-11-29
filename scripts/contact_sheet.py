@@ -112,6 +112,8 @@ def crop_x_at(entry, t):
     if t <= keyframes[0]["t"]:
         return keyframes[0]["x"]
     for a, b in zip(keyframes, keyframes[1:]):
+        if a["t"] <= t < b["t"] and b.get("cut"):
+            return a["x"]   # a camera cut: hold, then jump
         if a["t"] <= t <= b["t"]:
             span = b["t"] - a["t"]
             return a["x"] + (b["x"] - a["x"]) * ((t - a["t"]) / span if span else 0)

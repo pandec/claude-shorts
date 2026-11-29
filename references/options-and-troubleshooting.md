@@ -77,8 +77,10 @@ the cached one.
   detection is a visual heuristic: prefer `split` if the box is on the wrong person
   or the cutting feels restless.
 - **Screen.** The crop follows the cursor. Without a detectable cursor the whole
-  screen width is shown. A tall (portrait) screen recording is shown whole, fitted
-  to the frame, not cropped.
+  screen width is shown. For slides or a static screen use `--no-cursor-track
+  --zoom 1`: a slide change can read as cursor movement, and `--no-cursor-track`
+  alone gives a centred crop at 0.55 of the width. A tall (portrait) screen
+  recording is shown whole, fitted to the frame, not cropped.
 - **Mixed content.** `--content-type` applies to every clip in the run. Run the main
   type first, then `--content-type OTHER --only 3,5` to recompute those clips and
   merge them into `reframe.json`.
@@ -148,6 +150,20 @@ Keep the rules this narrow. Never allow bare `Bash`: file names, titles and
 transcripts are untrusted text. A compound command (`&&`, `;`, `|`) still asks,
 because every part must match a rule. If you set a custom `SHORTS_TMP`, add its
 `Read`/`Edit` rules too.
+
+## Known limits of clip mode
+
+Found in the first runs on real footage (2026-11-29). None stops a run.
+
+- **Noisy audio: jump cuts find no pauses.** The silence threshold follows the mean
+  level. With room tone or a fan it lands below the noise floor, so only filler
+  words are removed. No option sets the threshold. When `pauses_cut` is 0 for every
+  clip, tell the user.
+- **Hook lines are not balanced.** A hook that wraps can leave one word on its last
+  line and reach into the content. Keep each hook line to about four words and check
+  the render sheet. A one-letter Polish word can end a hook or caption line.
+- **The first caption can lead the speech by about 0.5 s** when a clip starts with
+  silence.
 
 ## Troubleshooting
 

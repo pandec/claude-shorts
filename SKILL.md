@@ -357,7 +357,8 @@ using the word indexes from the dump:
   other languages, delete them yourself. With jump cuts on, deleted words are cut
   out of the audio and video too, so only delete words whose removal leaves a
   sentence that still sounds complete when spoken. Do not delete words just to
-  tighten the wording.
+  tighten the wording. When a removed word opened a sentence, the next word gets
+  the capital letter automatically.
 - `replace` — mis-heard words. Check `?`-flagged (low confidence) words, names,
   product names and numbers against context. Keep it one-for-one; do not rewrite
   what the speaker said. A replaced word is never cut.
@@ -428,7 +429,7 @@ that the important content is inside. Report any `note` in `reframe.json`. For
 two-speaker podcasts, check that the box is on the person who is actually talking
 (compare with the captions). If a crop is wrong:
 - wrong layout → re-run with a different `--content-type`, `--podcast-layout
-  switch|split|single` (podcast) or `--no-cursor-track` / `--zoom 0.7` (screen)
+  switch|split|single` (podcast) or `--no-cursor-track --zoom 1` for slides / `--zoom 0.7` (screen)
 - only one clip is off → edit that clip's entry in `WORK/reframe.json` directly
   (`crop.x`, or delete `crop_keyframes` for a static crop)
 - some clips need another content type → `--content-type OTHER --only 3,5`

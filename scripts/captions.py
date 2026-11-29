@@ -104,11 +104,21 @@ def cmd_apply(args):
         duration_ms = (seg["end"] - seg["start"]) * 1000.0
         keep = seg.get("keep")
         captions, auto_removed, cut_out = [], 0, 0
+        # A removed word that opened a sentence ("Um, so…", "YYY, taka…") passes
+        # the capital letter on to the next kept word.
+        sentence_start, capitalise = True, False
         for w in seg_words:
             text, action = decisions.resolve(w, args.keep_fillers)
+            opens_sentence = sentence_start
+            sentence_start = w["text"].rstrip().endswith((".", "?", "!", "…"))
             if text is None:
                 auto_removed += action == "filler"
+                capitalise = capitalise or opens_sentence
                 continue
+            if capitalise and action == "keep":
+                body = text.lstrip()
+                text = text[:len(text) - len(body)] + body[:1].upper() + body[1:]
+            capitalise = False
 
             cap_start = max(0.0, w["start"] * 1000.0 - start_ms)
             cap_end = min(duration_ms, w["end"] * 1000.0 - start_ms)

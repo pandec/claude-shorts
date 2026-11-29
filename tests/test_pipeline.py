@@ -201,6 +201,14 @@ def test_caption_edits_keep_timing(tmp_path, capsys):
     assert all(c["endMs"] > c["startMs"] >= 0 for c in caps)
 
 
+def test_removed_sentence_opener_passes_on_the_capital(tmp_path, capsys):
+    words = make_words(["YYY, taka osoba.", "Ona yyy wie.", "Tak, eee no."])
+    seg = {"id": 1, "start": 0.5, "end": words[-1]["end"] + 0.3}
+    # YYY,(0) taka(1) osoba.(2) Ona(3) yyy(4) wie.(5) Tak,(6) eee(7) no.(8)
+    caps = run_apply(tmp_path, words, seg, {"1": {"delete": [6]}}, language="pl")
+    assert [c["text"] for c in caps] == [" Taka", " osoba.", " Ona", " wie.", " No."]
+
+
 def test_keep_fillers_flag(tmp_path, capsys):
     words = make_words(["Nobody um knows."])
     seg = {"id": 1, "start": 0.5, "end": 3.0}
@@ -487,6 +495,17 @@ def test_cut_keeps_delayed_audio_on_the_clip_clock(tmp_path):
                          capture_output=True, text=True).stderr
     first_sound = float(log.split("silence_end:")[1].split()[0])
     assert first_sound == pytest.approx(4.0, abs=0.05)
+
+
+def test_cut_pads_audio_that_ends_slightly_before_the_picture(tmp_path):
+    from shorts_common import probe
+    src, dst = tmp_path / "short_tail.mp4", tmp_path / "cut.mp4"
+    # Real clips often have audio ~40 ms shorter than the video; the last range runs to the video end.
+    ffmpeg(src, "-f", "lavfi", "-i", "color=s=64x64:r=10:d=4", "-f", "lavfi", "-i",
+           "sine=d=3.95", "-c:v", "libx264", "-c:a", "aac")
+    assert jumpcut.cut_clip(str(src), str(dst), [[0, 1], [2, 4]], 10) is None
+    audio = probe(dst)["streams"][1]
+    assert float(audio["duration"]) == pytest.approx(3.0, abs=0.025)
 
 
 def test_failed_audio_verification_preserves_previous_clip(tmp_path):
